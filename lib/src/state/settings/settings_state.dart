@@ -6,6 +6,10 @@ import 'package:tts_mod_vault/src/state/sort_and_filter/backup_sort_and_filter_s
 import 'package:tts_mod_vault/src/state/sort_and_filter/sort_and_filter_state.dart'
     show SortOptionEnum;
 
+/// Versions up to 3.5.3 excluded audio by default and stored that as
+/// `ignoreAudioAssets`. The new name makes backups complete after an update, too.
+const _excludeAudioKey = 'excludeAudioAssets';
+
 class SettingsState {
   final bool useBackupsListView;
   final bool showTitleOnCards;
@@ -54,7 +58,7 @@ class SettingsState {
       defaultSortOption: SortOptionEnum.alphabeticalAsc,
       defaultBackupSortOption: BackupSortOptionEnum.nameAsc,
       forceBackupJsonFilename: false,
-      ignoreAudioAssets: true,
+      ignoreAudioAssets: false,
       allowCustomSavesFolder: false,
       assetUrlFontSize: 12,
       urlReplacementPresets: const [],
@@ -74,7 +78,7 @@ class SettingsState {
       'defaultSortOption': defaultSortOption.label,
       'defaultBackupSortOption': defaultBackupSortOption.label,
       'forceBackupJsonFilename': forceBackupJsonFilename,
-      'ignoreAudioAssets': ignoreAudioAssets,
+      _excludeAudioKey: ignoreAudioAssets,
       'allowCustomSavesFolder': allowCustomSavesFolder,
       'urlReplacementPresets':
           urlReplacementPresets.map((p) => p.toJson()).toList(),
@@ -99,7 +103,7 @@ class SettingsState {
           json['defaultBackupSortOption'], BackupSortOptionEnum.nameAsc),
       forceBackupJsonFilename:
           _parseBool(json['forceBackupJsonFilename'], false),
-      ignoreAudioAssets: _parseBool(json['ignoreAudioAssets'], true),
+      ignoreAudioAssets: _parseBool(json[_excludeAudioKey], false),
       allowCustomSavesFolder: _parseBool(json['allowCustomSavesFolder'], false),
       urlReplacementPresets: _parsePresetList(json['urlReplacementPresets']),
       assetUrlFontSize: _parseDouble(json['assetUrlFontSize'], 12.0),

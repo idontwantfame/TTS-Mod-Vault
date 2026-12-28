@@ -1,5 +1,15 @@
+import 'dart:convert' show latin1, utf8;
 import 'dart:io' show File, RandomAccessFile;
+import 'dart:math' show min;
 import 'dart:typed_data' show ByteData, Endian, Uint8List;
+
+/// A file or folder listed in a ZIP file's central directory.
+class ZipEntryInfo {
+  final String name;
+  final int uncompressedSize;
+
+  const ZipEntryInfo(this.name, this.uncompressedSize);
+}
 
 /// Reads only the central directory from a ZIP file to extract filenames
 /// without reading the entire file into memory or spawning external processes.
@@ -10,6 +20,8 @@ class ZipCentralDirectoryReader {
   static const int _centralDirSignature = 0x02014b50;
   static const int _zip64EocdLocatorSignature = 0x07064b50;
   static const int _zip64EocdSignature = 0x06064b50;
+  static const int _zip64FieldId = 0x0001;
+  static const int _sizeInZip64Field = 0xFFFFFFFF;
 
   /// EOCD is 22 bytes minimum; max zip comment is 65535 bytes.
   static const int _eocdMinSize = 22;
@@ -18,7 +30,12 @@ class ZipCentralDirectoryReader {
   /// Returns the list of file entry names from the zip central directory.
   /// Does NOT read file data — only the structural metadata at the end of
   /// the file.
-  static Future<List<String>> readFileNames(String zipPath) async {
+  static Future<List<String>> readFileNames(String zipPath) async =>
+      (await readEntries(zipPath)).map((entry) => entry.name).toList();
+
+  /// Returns the names and sizes of the entries. The list is empty if the file
+  /// has no complete central directory, for example because it is cut off.
+  static Future<List<ZipEntryInfo>> readEntries(String zipPath) async {
     final file = File(zipPath);
     final fileLength = await file.length();
 
@@ -28,13 +45,13 @@ class ZipCentralDirectoryReader {
 
     final raf = await file.open();
     try {
-      return await _readFileNamesFromRaf(raf, fileLength);
+      return await _readEntriesFromRaf(raf, fileLength);
     } finally {
       await raf.close();
     }
   }
 
-  static Future<List<String>> _readFileNamesFromRaf(
+  static Future<List<ZipEntryInfo>> _readEntriesFromRaf(
     RandomAccessFile raf,
     int fileLength,
   ) async {
@@ -58,11 +75,18 @@ class ZipCentralDirectoryReader {
       }
     }
 
+    // The values of a damaged file can point anywhere
+    if (centralDirOffset < 0 ||
+        centralDirSize < 0 ||
+        centralDirSize > fileLength - centralDirOffset) {
+      return [];
+    }
+
     // Step 3: Read the entire central directory in one I/O operation
     await raf.setPosition(centralDirOffset);
     final centralDirBytes = await raf.read(centralDirSize);
 
-    // Step 4: Parse central directory entries to extract filenames
+    // Step 4: Parse central directory entries
     return _parseCentralDirectory(centralDirBytes, totalEntries);
   }
 
@@ -130,11 +154,11 @@ class ZipCentralDirectoryReader {
     );
   }
 
-  static List<String> _parseCentralDirectory(
+  static List<ZipEntryInfo> _parseCentralDirectory(
     Uint8List bytes,
     int expectedEntries,
   ) {
-    final names = <String>[];
+    final entries = <ZipEntryInfo>[];
     int offset = 0;
     final byteData = ByteData.sublistView(bytes);
 
@@ -152,16 +176,49 @@ class ZipCentralDirectoryReader {
       if (offset + 46 + fileNameLength <= bytes.length) {
         final nameBytes =
             bytes.sublist(offset + 46, offset + 46 + fileNameLength);
-        final name = String.fromCharCodes(nameBytes);
         // Normalize backslashes to forward slashes
-        names.add(name.replaceAll('\\', '/'));
+        final name = _decodeName(nameBytes).replaceAll('\\', '/');
+        entries.add(ZipEntryInfo(
+          name,
+          _readUncompressedSize(byteData, offset),
+        ));
       }
 
       // Move to next entry
       offset += 46 + fileNameLength + extraFieldLength + commentLength;
     }
 
-    return names;
+    return entries;
+  }
+
+  /// The size of the entry at [offset]. In archives over 4 GB it's in the first
+  /// value of the ZIP64 extra field.
+  static int _readUncompressedSize(ByteData data, int offset) {
+    final size = data.getUint32(offset + 24, Endian.little);
+    if (size != _sizeInZip64Field) return size;
+
+    var field = offset + 46 + data.getUint16(offset + 28, Endian.little);
+    final end = min(field + data.getUint16(offset + 30, Endian.little),
+        data.lengthInBytes);
+    while (field + 4 <= end) {
+      final id = data.getUint16(field, Endian.little);
+      final length = data.getUint16(field + 2, Endian.little);
+      if (id == _zip64FieldId && length >= 8 && field + 12 <= end) {
+        return data.getUint64(field + 4, Endian.little);
+      }
+      field += 4 + length;
+    }
+    return size;
+  }
+
+  /// Names are UTF-8 in archives made by this app. Other tools may use an older
+  /// encoding.
+  static String _decodeName(List<int> bytes) {
+    try {
+      return utf8.decode(bytes);
+    } on FormatException {
+      return latin1.decode(bytes);
+    }
   }
 }
 

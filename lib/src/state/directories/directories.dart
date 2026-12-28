@@ -3,8 +3,11 @@ import 'package:flutter/material.dart' show debugPrint;
 import 'package:hooks_riverpod/hooks_riverpod.dart' show Ref, StateNotifier;
 import 'package:tts_mod_vault/src/state/enums/asset_type_enum.dart'
     show AssetTypeEnum;
+import 'package:tts_mod_vault/src/state/mods/mod_model.dart' show ModTypeEnum;
 import 'package:tts_mod_vault/src/state/provider.dart'
     show modsProvider, storageProvider;
+import 'package:tts_mod_vault/src/utils/item_id.dart'
+    show getBackupEntryName, getPathOfBackupEntry;
 
 import 'directories_state.dart'
     show DirectoriesState, DirectoriesStateExtensions;
@@ -133,7 +136,41 @@ class DirectoriesNotifier extends StateNotifier<DirectoriesState> {
     return result;
   }
 
-  void updateBackupsDirectory(String backupsDir) async {
+  /// Returns what is wrong with the folders, or null. Changes nothing.
+  Future<String?> findDirectoriesError({
+    required String modsDir,
+    required String savesDir,
+    required String backupsDir,
+    required bool allowCustomSavesFolder,
+  }) async {
+    if (!await isModsDirectoryValid(modsDir, false)) {
+      return 'The Mods folder was not found: $modsDir';
+    }
+    if (!await isSavesDirectoryValid(savesDir, false, allowCustomSavesFolder)) {
+      return 'The Saves folder was not found: $savesDir';
+    }
+    if (backupsDir != state.backupsDir &&
+        backupsDir.isNotEmpty &&
+        !await Directory(backupsDir).exists()) {
+      return 'The Backups folder was not found: $backupsDir';
+    }
+    return null;
+  }
+
+  /// Uses and saves the folders, which must be valid.
+  Future<void> changeDirectories({
+    required String modsDir,
+    required String savesDir,
+    required String backupsDir,
+    required bool allowCustomSavesFolder,
+  }) async {
+    await isModsDirectoryValid(modsDir);
+    await isSavesDirectoryValid(savesDir, true, allowCustomSavesFolder);
+    updateBackupsDirectory(backupsDir);
+    await saveDirectories();
+  }
+
+  void updateBackupsDirectory(String backupsDir) {
     state = state.updateBackups(backupsDir);
   }
 
@@ -161,6 +198,32 @@ class DirectoriesNotifier extends StateNotifier<DirectoriesState> {
       case AssetTypeEnum.pdf:
         return state.pdfDir;
     }
+  }
+
+  /// The ID of the item at [jsonFilePath]. It stays the same when the game's
+  /// folders are moved.
+  String getItemId(String jsonFilePath) => getBackupEntryName(
+        path.normalize(jsonFilePath),
+        modsPath: path.normalize(state.modsDir),
+        savesPath: path.normalize(state.savesDir),
+      );
+
+  /// The JSON file of the item with the ID [itemId].
+  String getItemPath(String itemId) => getPathOfBackupEntry(
+        itemId,
+        modsPath: path.normalize(state.modsDir),
+        savesPath: path.normalize(state.savesDir),
+      );
+
+  /// The type of the item at [jsonFilePath], judged by the folder it is in.
+  ModTypeEnum getModTypeByPath(String jsonFilePath) {
+    if (path.isWithin(state.savedObjectsDir, jsonFilePath)) {
+      return ModTypeEnum.savedObject;
+    }
+    if (path.isWithin(state.savesDir, jsonFilePath)) {
+      return ModTypeEnum.save;
+    }
+    return ModTypeEnum.mod;
   }
 
   String? getRawDirectoryByType(AssetTypeEnum type) {

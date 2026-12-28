@@ -1,29 +1,33 @@
-import 'dart:convert' show utf8;
-import 'dart:io';
+import 'dart:io' show File, FileSystemException;
+import 'dart:isolate' show ReceivePort;
 
-import 'package:archive/archive.dart' show ZipDecoder;
-import 'package:collection/collection.dart' show IterableExtension;
-import 'package:flutter/material.dart' show debugPrint;
+import 'package:collection/collection.dart' show groupBy;
 import 'package:hooks_riverpod/hooks_riverpod.dart' show Ref, StateNotifier;
-import 'package:path/path.dart' as p
-    show
-        basename,
-        basenameWithoutExtension,
-        dirname,
-        equals,
-        extension,
-        join,
-        normalize,
-        split;
+import 'package:path/path.dart' as p;
 import 'package:tts_mod_vault/src/state/backup/import_backup_state.dart'
     show ImportBackupState;
-import 'package:tts_mod_vault/src/state/enums/asset_type_enum.dart'
-    show AssetTypeEnum;
+import 'package:tts_mod_vault/src/state/backup/import_isolate.dart'
+    show
+        BackupContents,
+        ImportEntry,
+        extractBackup,
+        getImportTarget,
+        readBackupContents;
+import 'package:tts_mod_vault/src/state/mods/item_metadata.dart'
+    show extractDateTimeStampFromString;
 import 'package:tts_mod_vault/src/state/mods/mod_model.dart' show ModTypeEnum;
 import 'package:tts_mod_vault/src/state/mods/mods_isolates.dart'
-    show extractDateTimeStampFromString;
+    show readJsonText;
 import 'package:tts_mod_vault/src/state/provider.dart'
-    show directoriesProvider, existingAssetListsProvider, modsProvider;
+    show
+        directoriesProvider,
+        exclusiveActionProvider,
+        existingAssetListsProvider,
+        logProvider,
+        modsProvider;
+import 'package:tts_mod_vault/src/utils.dart' show getAssetKeyFromPath;
+import 'package:tts_mod_vault/src/utils/safe_file_writer.dart'
+    show copyFileSafely;
 
 /// The user's choice when an imported backup's JSON is older than the local
 /// (already imported) JSON file.
@@ -48,279 +52,257 @@ class JsonImportConflict {
   });
 }
 
+/// What an import has done.
+class ImportResult {
+  /// The keys of the assets that were restored.
+  final Set<String> assetKeys;
+
+  /// The files that could not be written, with the reason.
+  final Map<String, String> failed;
+
+  /// Files that were left out, because they don't belong into a backup.
+  final List<String> skipped;
+  final bool isCancelled;
+
+  const ImportResult({
+    this.assetKeys = const {},
+    this.failed = const {},
+    this.skipped = const [],
+    this.isCancelled = false,
+  });
+}
+
+typedef JsonConflictHandler = Future<JsonConflictChoice> Function(
+    JsonImportConflict conflict);
+
+/// ZIP files store times in steps of two seconds.
+const _zipTimeStep = Duration(seconds: 2);
+
 class ImportBackupNotifier extends StateNotifier<ImportBackupState> {
   final Ref ref;
 
   ImportBackupNotifier(this.ref) : super(const ImportBackupState());
 
+  /// Copies a JSON file, and optionally its image, to [destinationFolder].
+  ///
+  /// Throws a [FileSystemException] if a file with this name exists there and
+  /// [replaceExisting] is false. Replaced files are kept with the extension
+  /// `.bak`.
   Future<void> importJson(
     String sourcePath,
     String destinationFolder,
     ModTypeEnum modType,
-    String? pngSourcePath,
-  ) async {
-    try {
-      state = state.copyWith(
-        currentCount: 0,
-        totalCount: 0,
-      );
+    String? pngSourcePath, {
+    bool replaceExisting = false,
+  }) =>
+      ref.read(exclusiveActionProvider.notifier).run(() => _importJson(
+          sourcePath, destinationFolder, modType, pngSourcePath,
+          replaceExisting: replaceExisting));
 
-      // Get the filename from the source path
-      final fileName = p.basename(sourcePath);
+  Future<void> _importJson(
+    String sourcePath,
+    String destinationFolder,
+    ModTypeEnum modType,
+    String? pngSourcePath, {
+    required bool replaceExisting,
+  }) async {
+    state = const ImportBackupState();
 
-      // Copy the JSON file to the selected directory
-      final targetPath = p.join(destinationFolder, fileName);
-      await File(sourcePath).copy(targetPath);
-
-      // Copy PNG if provided
-      if (pngSourcePath != null && pngSourcePath.isNotEmpty) {
-        try {
-          final jsonBaseName = p.basenameWithoutExtension(targetPath);
-          final pngTargetPath = p.join(destinationFolder, '$jsonBaseName.png');
-          await File(pngSourcePath).copy(pngTargetPath);
-        } catch (e) {
-          debugPrint('PNG copy failed: $e');
-          // PNG failure doesn't prevent JSON import from succeeding
-        }
+    final targetPath = p.join(destinationFolder, p.basename(sourcePath));
+    if (await File(targetPath).exists()) {
+      if (!replaceExisting) {
+        throw FileSystemException('The file already exists', targetPath);
       }
-
-      // Add the mod to the app state
-      await ref.read(modsProvider.notifier).addSingleMod(targetPath, modType);
-    } catch (e) {
-      debugPrint('importJson error: $e');
+      await copyFileSafely(File(targetPath), '$targetPath.bak');
     }
+    await copyFileSafely(File(sourcePath), targetPath);
+
+    if (pngSourcePath != null && pngSourcePath.isNotEmpty) {
+      try {
+        final imagePath = p.setExtension(targetPath, '.png');
+        if (await File(imagePath).exists()) {
+          await copyFileSafely(File(imagePath), '$imagePath.bak');
+        }
+        await copyFileSafely(File(pngSourcePath), imagePath);
+      } catch (e) {
+        ref.read(logProvider.notifier).addWarning(
+            'The JSON file was imported, but not its image: $e');
+      }
+    }
+
+    await ref.read(modsProvider.notifier).addSingleMod(targetPath, modType);
   }
 
-  Future<Set<String>> importBackupFromPath(
+  /// Restores the backup at [filePath].
+  ///
+  /// [onJsonConflict] is asked before a newer JSON file is replaced. Without it,
+  /// the newer file stays. Throws when the backup can't be used; nothing was
+  /// written then.
+  Future<ImportResult> importBackupFromPath(
     String filePath, {
-    Future<JsonConflictChoice> Function(JsonImportConflict conflict)?
-        onJsonConflict,
+    JsonConflictHandler? onJsonConflict,
     String? targetJsonDir,
   }) async {
-    ModTypeEnum? modType;
-    try {
-      final bytes = await File(filePath).readAsBytes();
-      final archive = ZipDecoder().decodeBytes(bytes);
-      final modsDir = Directory(ref.read(directoriesProvider).modsDir);
-      final savesDir = Directory(ref.read(directoriesProvider).savesDir);
-      final savedObjectsDir =
-          Directory(ref.read(directoriesProvider).savedObjectsDir);
+    state = const ImportBackupState();
+    final directories = ref.read(directoriesProvider);
+    final savesFolderName = p.basename(directories.savesDir);
 
-      final Map<AssetTypeEnum, Map<String, String>> extractedAssets = {
-        for (final type in AssetTypeEnum.values) type: {},
-      };
-      String? importedJsonFilePath;
+    final contents = await readBackupContents(filePath, savesFolderName);
+    final jsonFolder = targetJsonDir ?? _findCurrentJsonFolder(contents);
+    final targets = {
+      for (final entry in contents.entries)
+        entry.name:
+            getImportTarget(entry, directories, contents.json, jsonFolder),
+    };
 
-      String targetDirFor(String filename) => filename.startsWith('Saves')
-          ? savesDir.parent.path
-          : modsDir.parent.path;
+    final jsonName = contents.json?.name;
+    final jsonPath = targets[jsonName];
+    final choice = jsonPath == null
+        ? JsonConflictChoice.useBackup
+        : await _chooseJson(contents, jsonPath, onJsonConflict);
+    if (choice == JsonConflictChoice.cancel) {
+      return const ImportResult(isCancelled: true);
+    }
 
-      // Pre-pass: locate the JSON entry, capture its zip-relative location, and
-      // extract the backup JSON's internal save date so we can detect a
-      // conflict before writing anything.
-      String? jsonEntryName; // zip-relative path of the JSON entry
-      String? jsonEntryDir; // zip-relative dir of the JSON (and its image)
-      String? backupDateTimeStamp;
-      int backupAssetCount = 0;
-      for (final file in archive) {
-        if (!file.isFile) continue;
-        if (_isJsonFile(file.name)) {
-          jsonEntryName = file.name;
-          jsonEntryDir = p.dirname(file.name);
+    final failed = await _extract(filePath, {
+      for (final MapEntry(key: name, value: target) in targets.entries)
+        if (choice == JsonConflictChoice.useBackup || name != jsonName)
+          name: target,
+    });
+    final assetKeys = _addExistingAssets(contents.entries
+        .where((entry) => !failed.containsKey(entry.name))
+        .map((entry) => (entry, targets[entry.name]!)));
 
-          try {
-            backupDateTimeStamp = extractDateTimeStampFromString(
-                utf8.decode(file.content as List<int>, allowMalformed: true));
-          } catch (e) {
-            debugPrint('importBackup failed to read backup JSON date: $e');
-          }
-        } else if (_getAssetTypeFromPath(file.name) != null) {
-          backupAssetCount++;
-        }
-      }
+    if (jsonPath != null && !failed.containsKey(jsonName)) {
+      await ref.read(modsProvider.notifier).addSingleMod(
+            jsonPath,
+            ref.read(directoriesProvider.notifier).getModTypeByPath(jsonPath),
+          );
+    }
+    return ImportResult(
+      assetKeys: assetKeys,
+      failed: failed,
+      skipped: contents.skipped,
+    );
+  }
 
-      // Determine where the JSON should be restored. An explicit [targetJsonDir]
-      // (right-click import) wins. Otherwise (sidebar bulk import) try to match
-      // the backup's JSON filename to a single existing mod and restore into its
-      // CURRENT folder, so a mod moved into a subfolder isn't duplicated into the
-      // stale path stored in the backup. Falls back to the backup's stored path
-      // when there is no match or the match is ambiguous.
-      String? effectiveTargetDir = targetJsonDir;
-      if (effectiveTargetDir == null && jsonEntryName != null) {
-        final jsonBase = p.basename(jsonEntryName).toLowerCase();
-        final matches = ref
-            .read(modsProvider.notifier)
-            .getAllMods()
-            .where((m) => p.basename(m.jsonFilePath).toLowerCase() == jsonBase)
-            .toList();
-        if (matches.length == 1) {
-          effectiveTargetDir = p.dirname(matches.first.jsonFilePath);
-        }
-      }
+  /// The folder of the item that the backup belongs to, if it was moved since.
+  ///
+  /// Mods have a unique file name. Saves in different folders often have the
+  /// same one, so their title has to match too.
+  String? _findCurrentJsonFolder(BackupContents contents) {
+    final json = contents.json;
+    if (json == null) return null;
 
-      String? jsonTargetPath;
-      if (jsonEntryName != null) {
-        jsonTargetPath = effectiveTargetDir != null
-            ? p.join(effectiveTargetDir, p.basename(jsonEntryName))
-            : File('${targetDirFor(jsonEntryName)}/$jsonEntryName').path;
+    final storedPath =
+        getImportTarget(json, ref.read(directoriesProvider), json, null);
+    if (File(storedPath).existsSync()) return null;
 
-        // Determine mod type based on the final destination path
-        if (jsonTargetPath.contains(savedObjectsDir.path)) {
-          modType = ModTypeEnum.savedObject;
-        } else if (jsonTargetPath.contains(savesDir.path)) {
-          modType = ModTypeEnum.save;
-        } else {
-          // Default to mod if we can't determine
-          modType = ModTypeEnum.mod;
-        }
-      }
+    final fileName = p.basename(storedPath).toLowerCase();
+    final matches = ref.read(modsProvider.notifier).getAllMods().where((mod) =>
+        p.basename(mod.jsonFilePath).toLowerCase() == fileName &&
+        (mod.modType != ModTypeEnum.mod) == json.isInSaves &&
+        (!json.isInSaves || mod.saveName == contents.saveName?.trim()));
+    return matches.length == 1 ? p.dirname(matches.first.jsonFilePath) : null;
+  }
 
-      // Detect conflict: local JSON already exists and is strictly newer than
-      // the backup's JSON. Ask the caller which file to keep.
-      bool skipJsonWrite = false;
-      if (jsonTargetPath != null &&
-          backupDateTimeStamp != null &&
-          onJsonConflict != null &&
-          File(jsonTargetPath).existsSync()) {
-        String? localDateTimeStamp;
-        try {
-          localDateTimeStamp = extractDateTimeStampFromString(
-              await File(jsonTargetPath).readAsString());
-        } catch (e) {
-          debugPrint('importBackup failed to read local JSON date: $e');
-        }
+  /// Decides whether the JSON file from the backup replaces the one at
+  /// [jsonPath].
+  Future<JsonConflictChoice> _chooseJson(
+    BackupContents contents,
+    String jsonPath,
+    JsonConflictHandler? onJsonConflict,
+  ) async {
+    final file = File(jsonPath);
+    if (!await file.exists()) return JsonConflictChoice.useBackup;
 
-        if (localDateTimeStamp != null &&
-            int.tryParse(localDateTimeStamp) != null &&
-            int.tryParse(backupDateTimeStamp) != null &&
-            int.parse(localDateTimeStamp) > int.parse(backupDateTimeStamp)) {
-          final normalizedTarget = p.normalize(jsonTargetPath);
-          final existingMod = ref
+    final localText = await readJsonText(jsonPath);
+    if (localText == contents.jsonText) return JsonConflictChoice.keepCurrent;
+
+    final (localTime, backupTime) = _getTimesToCompare(
+      extractDateTimeStampFromString(localText),
+      contents.dateTimeStamp,
+      await file.lastModified(),
+      contents.jsonLastModified!,
+    );
+    if (!localTime.isAfter(backupTime)) return JsonConflictChoice.useBackup;
+
+    if (onJsonConflict == null) {
+      ref.read(logProvider.notifier).addWarning(
+          'Kept "${p.basename(jsonPath)}", because it is newer than the backup');
+      return JsonConflictChoice.keepCurrent;
+    }
+    return onJsonConflict(JsonImportConflict(
+      jsonFileName: p.basename(jsonPath),
+      localDateTimeStamp: _toTimestamp(localTime),
+      backupDateTimeStamp: _toTimestamp(backupTime),
+      existingAssetCount: ref
               .read(modsProvider.notifier)
-              .getAllMods()
-              .where((m) => p.normalize(m.jsonFilePath) == normalizedTarget)
-              .firstOrNull;
-
-          final choice = await onJsonConflict(JsonImportConflict(
-            jsonFileName: p.basename(jsonTargetPath),
-            localDateTimeStamp: localDateTimeStamp,
-            backupDateTimeStamp: backupDateTimeStamp,
-            existingAssetCount: existingMod?.existingAssetCount ?? 0,
-            backupAssetCount: backupAssetCount,
-            targetPath: jsonTargetPath,
-          ));
-
-          switch (choice) {
-            case JsonConflictChoice.cancel:
-              return {};
-            case JsonConflictChoice.keepCurrent:
-              skipJsonWrite = true;
-              break;
-            case JsonConflictChoice.useBackup:
-              break;
-          }
-        }
-      }
-
-      for (final file in archive) {
-        if (file.isFile) {
-          final filename = file.name;
-
-          final data = file.content as List<int>;
-
-          // Redirect the JSON and its sibling image (entries sharing the JSON's
-          // zip directory) into the target mod's current folder when known.
-          final redirectToTargetDir = effectiveTargetDir != null &&
-              jsonEntryDir != null &&
-              p.equals(p.dirname(filename), jsonEntryDir);
-          final outputFile = redirectToTargetDir
-              ? File(p.join(effectiveTargetDir, p.basename(filename)))
-              : File('${targetDirFor(filename)}/$filename');
-          final isJson = _isJsonFile(filename);
-          if (isJson) {
-            importedJsonFilePath = outputFile.path;
-          } else {
-            // Track asset files by their type based on directory
-            final assetType = _getAssetTypeFromPath(file.name);
-            if (assetType != null) {
-              final assetFilename = p.basenameWithoutExtension(outputFile.path);
-              extractedAssets[assetType]![assetFilename] = outputFile.path;
-            }
-          }
-
-          // Keep the user's newer local JSON: skip only the JSON write but
-          // still restore the backup's asset files.
-          if (isJson && skipJsonWrite) {
-            state = state.copyWith(
-                currentCount: archive.files.indexOf(file) + 1,
-                totalCount: archive.files.length);
-            continue;
-          }
-
-          try {
-            state = state.copyWith(
-                currentCount: archive.files.indexOf(file) + 1,
-                totalCount: archive.files.length);
-            await outputFile.create(recursive: true);
-            await outputFile.writeAsBytes(data);
-          } catch (e) {
-            debugPrint(
-                'importBackup failed for $filename because of error: $e');
-          }
-        }
-      }
-
-      if (importedJsonFilePath != null && modType != null) {
-        // Add only the newly extracted assets instead of rescanning all directories
-        for (final entry in extractedAssets.entries) {
-          final assetType = entry.key;
-          final assets = entry.value;
-
-          for (final asset in assets.entries) {
-            ref.read(existingAssetListsProvider.notifier).addExistingAsset(
-                  assetType,
-                  asset.key,
-                  asset.value,
-                );
-          }
-        }
-
-        await ref.read(modsProvider.notifier).addSingleMod(
-              importedJsonFilePath,
-              modType,
-            );
-
-        // Return all extracted asset filenames for shared asset refresh
-        return extractedAssets.values.expand((assets) => assets.keys).toSet();
-      }
-    } catch (e) {
-      debugPrint('importBackup error: $e');
-    }
-
-    return {};
+              .getModByPath(jsonPath)
+              ?.existingAssetCount ??
+          0,
+      backupAssetCount:
+          contents.entries.where((entry) => entry.assetType != null).length,
+      targetPath: jsonPath,
+    ));
   }
 
-  bool _isJsonFile(String inputPath) {
-    final filePath = p.normalize(inputPath);
-
-    final isJsonFile = p.extension(filePath).toLowerCase() == '.json';
-    final containsWorkshop = p.split(filePath).contains('Workshop');
-
-    return isJsonFile && containsWorkshop;
+  /// The dates that the game saved in the files, or if they are the same or
+  /// missing, the times of the files. This app changes URLs without changing the
+  /// saved date.
+  (DateTime, DateTime) _getTimesToCompare(
+    String? localStamp,
+    String? backupStamp,
+    DateTime localLastModified,
+    DateTime backupLastModified,
+  ) {
+    final localSeconds = int.tryParse(localStamp ?? '');
+    final backupSeconds = int.tryParse(backupStamp ?? '');
+    if (localSeconds != null &&
+        backupSeconds != null &&
+        localSeconds != backupSeconds) {
+      return (
+        DateTime.fromMillisecondsSinceEpoch(localSeconds * 1000),
+        DateTime.fromMillisecondsSinceEpoch(backupSeconds * 1000),
+      );
+    }
+    return (localLastModified, backupLastModified.add(_zipTimeStep));
   }
 
-  AssetTypeEnum? _getAssetTypeFromPath(String filePath) {
-    final normalizedPath = p.normalize(filePath);
-    final pathParts =
-        p.split(normalizedPath).map((part) => part.toLowerCase()).toList();
+  String _toTimestamp(DateTime time) =>
+      '${time.millisecondsSinceEpoch ~/ Duration.millisecondsPerSecond}';
 
-    // Check if path contains any of the asset type directory names (case-insensitive)
-    for (final assetType in AssetTypeEnum.values) {
-      if (pathParts.contains(assetType.label.toLowerCase())) {
-        return assetType;
-      }
+  /// Returns the errors by name.
+  Future<Map<String, String>> _extract(
+    String filePath,
+    Map<String, String> targets,
+  ) async {
+    final progress = ReceivePort();
+    progress.listen((count) => state = ImportBackupState(
+          currentCount: count as int,
+          totalCount: targets.length,
+        ));
+    try {
+      return await extractBackup(filePath, targets, progress.sendPort);
+    } finally {
+      progress.close();
     }
+  }
 
-    return null;
+  /// Returns the keys of the assets.
+  Set<String> _addExistingAssets(Iterable<(ImportEntry, String)> restored) {
+    final assetsByType = groupBy(
+      restored.where((asset) => asset.$1.assetType != null),
+      (asset) => asset.$1.assetType!,
+    ).map((type, assets) => MapEntry(type, [
+          for (final (_, path) in assets) (getAssetKeyFromPath(path), path),
+        ]));
+
+    final existingAssets = ref.read(existingAssetListsProvider.notifier);
+    assetsByType.forEach(existingAssets.addExistingAssetsBatch);
+    return {
+      for (final assets in assetsByType.values)
+        for (final (key, _) in assets) key,
+    };
   }
 }

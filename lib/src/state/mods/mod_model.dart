@@ -88,7 +88,45 @@ class Mod {
     );
   }
 
+  /// A copy with the given changes and everything else as it is. For values that
+  /// can be null, pass a function that returns the new one.
+  Mod copyWith({
+    int? lastModifiedTimestamp,
+    AssetLists? assetLists,
+    int? assetCount,
+    int? existingAssetCount,
+    AudioAssetVisibility? audioVisibility,
+    bool? hasAudioAssets,
+    ExistingBackupStatusEnum? backupStatus,
+    ExistingBackup? Function()? backup,
+    List<String>? Function()? invalidUrls,
+  }) {
+    return Mod(
+      modType: modType,
+      jsonFilePath: jsonFilePath,
+      jsonFileName: jsonFileName,
+      parentFolderName: parentFolderName,
+      saveName: saveName,
+      createdAtTimestamp: createdAtTimestamp,
+      lastModifiedTimestamp:
+          lastModifiedTimestamp ?? this.lastModifiedTimestamp,
+      dateTimeStamp: dateTimeStamp,
+      imageFilePath: imageFilePath,
+      assetLists: assetLists ?? this.assetLists,
+      assetCount: assetCount ?? this.assetCount,
+      existingAssetCount: existingAssetCount ?? this.existingAssetCount,
+      audioVisibility: audioVisibility ?? this.audioVisibility,
+      hasAudioAssets: hasAudioAssets ?? this.hasAudioAssets,
+      backupStatus: backupStatus ?? this.backupStatus,
+      backup: backup == null ? this.backup : backup(),
+      invalidUrls: invalidUrls == null ? this.invalidUrls : invalidUrls(),
+    );
+  }
+
   int get missingAssetCount => assetCount - existingAssetCount;
+
+  /// Whether this item has audio that isn't shown, downloaded or backed up.
+  bool get isAudioExcluded => hasAudioAssets && assetLists.audio.isEmpty;
 
   List<Asset> getAllAssets() {
     return [
@@ -128,6 +166,9 @@ class InitialMod {
   final String? imageFilePath;
   final ExistingBackupStatusEnum backupStatus;
 
+  /// See [getFileStamp].
+  final String fileStamp;
+
   const InitialMod({
     required this.modType,
     required this.jsonFilePath,
@@ -139,5 +180,6 @@ class InitialMod {
     required this.dateTimeStamp,
     required this.imageFilePath,
     required this.backupStatus,
+    required this.fileStamp,
   });
 }

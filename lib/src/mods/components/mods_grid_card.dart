@@ -15,7 +15,7 @@ import 'package:tts_mod_vault/src/state/mods/mod_model.dart'
     show AudioAssetVisibility, Mod, ModTypeEnum;
 import 'package:tts_mod_vault/src/state/provider.dart'
     show
-        actionInProgressProvider,
+        isListLockedProvider,
         appThemeDataProvider,
         detailPanelExpandedProvider,
         modsProvider,
@@ -71,7 +71,7 @@ class ModsGridCard extends HookConsumerWidget {
       onExit: (_) => isHovered.value = false,
       child: Listener(
         onPointerDown: (event) {
-          if (ref.read(actionInProgressProvider)) {
+          if (ref.read(isListLockedProvider)) {
             return;
           }
 
@@ -223,7 +223,8 @@ class ModsGridCard extends HookConsumerWidget {
                                 message:
                                     'Update: ${formatTimestamp(mod.dateTimeStamp) ?? 'N/A'}\n'
                                     'Backup: ${formatTimestamp(mod.backup!.lastModifiedTimestamp.toString())}'
-                                    '${mod.backupStatus == ExistingBackupStatusEnum.upToDate ? '' : '\n\nBackup asset files count: ${mod.backup!.totalAssetCount}\nExisting asset files count: ${mod.existingAssetCount}'}',
+                                    '${mod.backupStatus == ExistingBackupStatusEnum.upToDate ? '' : '\n\nBackup asset files count: ${mod.backup!.totalAssetCount}\nExisting asset files count: ${mod.existingAssetCount}'}'
+                                    '${mod.isAudioExcluded ? '\n\nAudio assets are excluded' : ''}',
                                 child: Icon(
                                   Icons.folder_zip_outlined,
                                   size: 20,

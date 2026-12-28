@@ -8,7 +8,10 @@ import 'package:hooks_riverpod/hooks_riverpod.dart'
 import 'package:tts_mod_vault/src/mods/components/replace_url_dialog.dart'
     show showReplaceUrlDialog;
 import 'package:tts_mod_vault/src/mods/components/shared_asset_helpers.dart'
-    show buildSharedAssetSummary, showSharedAssetDialog;
+    show
+        buildSharedAssetSummary,
+        findModsSharingAsset,
+        showSharedAssetDialog;
 import 'package:tts_mod_vault/src/mods/enums/context_menu_action_enum.dart'
     show ContextMenuActionEnum;
 import 'package:tts_mod_vault/src/state/asset/models/asset_model.dart'
@@ -30,7 +33,10 @@ import 'package:tts_mod_vault/src/utils.dart'
         openInFileExplorer,
         openUrl,
         showSnackBar,
-        getFileNameFromURL;
+        getFileNameFromURL,
+        isMenuActionBlocked;
+
+const _imageHeight = 256.0;
 
 class ImagesViewerGridCard extends HookConsumerWidget {
   final Asset asset;
@@ -152,7 +158,9 @@ class ImagesViewerGridCard extends HookConsumerWidget {
           ),
         ],
       ).then((value) async {
-        if (value != null) {
+        if (value != null &&
+            context.mounted &&
+            !isMenuActionBlocked(context, ref, value)) {
           switch (value) {
             case ContextMenuActionEnum.openInBrowser:
               openUrl(asset.url);
@@ -165,8 +173,10 @@ class ImagesViewerGridCard extends HookConsumerWidget {
               break;
 
             case ContextMenuActionEnum.openFile:
-              if (asset.filePath != null && asset.filePath!.isNotEmpty) {
-                openFile(asset.filePath!);
+              if (context.mounted &&
+                  asset.filePath != null &&
+                  asset.filePath!.isNotEmpty) {
+                openFile(context, asset.filePath!);
               }
               break;
 
@@ -209,9 +219,9 @@ class ImagesViewerGridCard extends HookConsumerWidget {
               final selectedMod = ref.read(selectedModProvider);
               if (selectedMod == null || !context.mounted) break;
 
-              final sharingMods = await ref
-                  .read(deleteAssetsProvider.notifier)
-                  .getModsSharingAsset(asset.url, selectedMod.jsonFileName);
+              final sharingMods = await findModsSharingAsset(
+                  context, ref, asset.url, selectedMod);
+              if (sharingMods == null) break;
 
               if (!context.mounted) break;
               if (sharingMods.isEmpty) {
@@ -225,9 +235,9 @@ class ImagesViewerGridCard extends HookConsumerWidget {
               final selectedMod = ref.read(selectedModProvider);
               if (selectedMod == null || !context.mounted) break;
 
-              final sharingMods = await ref
-                  .read(deleteAssetsProvider.notifier)
-                  .getModsSharingAsset(asset.url, selectedMod.jsonFileName);
+              final sharingMods = await findModsSharingAsset(
+                  context, ref, asset.url, selectedMod);
+              if (sharingMods == null) break;
 
               final isShared = sharingMods.isNotEmpty;
               if (!context.mounted) break;
@@ -264,24 +274,20 @@ class ImagesViewerGridCard extends HookConsumerWidget {
               );
               if (confirmed != true || !context.mounted) break;
 
+              final modsNotifier = ref.read(modsProvider.notifier);
               final deleted = await ref
                   .read(deleteAssetsProvider.notifier)
                   .deleteSingleAsset(asset.filePath, AssetTypeEnum.image);
 
-              if (!context.mounted) break;
               if (deleted) {
-                await ref
-                    .read(modsProvider.notifier)
-                    .updateSelectedMod(selectedMod);
+                await modsNotifier.updateSelectedMod(selectedMod);
                 final filename = getFileNameFromURL(asset.url);
-                await ref
-                    .read(modsProvider.notifier)
-                    .refreshModsWithSharedAssets({filename},
-                        excludeJsonFileName: selectedMod.jsonFileName);
-                if (context.mounted) showSnackBar(context, 'File deleted');
-              } else {
-                showSnackBar(context, 'Failed to delete file');
+                await modsNotifier.refreshModsWithSharedAssets({filename},
+                    excludeJsonFilePath: selectedMod.jsonFilePath);
               }
+              if (!context.mounted) break;
+              showSnackBar(
+                  context, deleted ? 'File deleted' : 'Failed to delete file');
               break;
 
             default:
@@ -296,7 +302,10 @@ class ImagesViewerGridCard extends HookConsumerWidget {
       children: [
         Image.file(
           File(asset.filePath!),
-          height: 256,
+          height: _imageHeight,
+          // Decode at the size that is shown, some images are very large
+          cacheHeight: (_imageHeight * MediaQuery.devicePixelRatioOf(context))
+              .round(),
           fit: BoxFit.contain,
           errorBuilder: (context, error, stackTrace) {
             return Container(
@@ -318,7 +327,7 @@ class ImagesViewerGridCard extends HookConsumerWidget {
               context, ref, details.globalPosition, asset),
           onDoubleTap: () {
             if (asset.filePath != null && asset.filePath!.isNotEmpty) {
-              openFile(asset.filePath!);
+              openFile(context, asset.filePath!);
             }
           },
           onSecondaryTapUp: (details) => showImagesViewerGridCardContextMenu(

@@ -210,6 +210,8 @@ class ImportJsonDialog extends HookConsumerWidget {
               return;
             }
 
+            // Before [onConfirm], because that can show another dialog
+            Navigator.pop(context);
             final filePath = jsonFile.value!.files.single.path!;
             onConfirm.call(
               filePath,
@@ -217,7 +219,6 @@ class ImportJsonDialog extends HookConsumerWidget {
               modType.value,
               pngFile.value?.files.single.path,
             );
-            Navigator.pop(context);
           },
           icon: const Icon(Icons.upload_file),
           variant: AppButtonVariant.primary,

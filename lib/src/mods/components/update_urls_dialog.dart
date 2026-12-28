@@ -10,6 +10,8 @@ import 'package:tts_mod_vault/src/state/provider.dart'
     show appThemeDataProvider, selectedModTypeProvider, settingsProvider;
 import 'package:tts_mod_vault/src/utils.dart'
     show copyToClipboard, updateUrlsHelp, updateUrlsInstruction;
+import 'package:tts_mod_vault/src/utils/asset_url_editor.dart'
+    show findUrlPrefixError;
 
 void showUpdateUrlsDialog(
   BuildContext context,
@@ -52,6 +54,7 @@ class UpdateUrlsDialog extends HookConsumerWidget {
 
     final showExample = useState(false);
     final renameFileBox = useState(true);
+    final error = useState<String?>(null);
 
     return BackdropFilter(
       filter: ImageFilter.blur(sigmaX: 2, sigmaY: 2),
@@ -175,6 +178,10 @@ class UpdateUrlsDialog extends HookConsumerWidget {
                       hintText: 'Enter new URL',
                     ),
                   ),
+                  if (error.value case final message?) ...[
+                    SizedBox(height: 8),
+                    Text(message, style: TextStyle(color: Colors.red)),
+                  ],
                   SizedBox(height: 8),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.end,
@@ -216,6 +223,8 @@ class UpdateUrlsDialog extends HookConsumerWidget {
                   final newUrlPrefix = newPrefixTextFieldController.text.trim();
 
                   if (newUrlPrefix.isEmpty || oldUrlPrefix.isEmpty) return;
+                  error.value = findUrlPrefixError(newUrlPrefix);
+                  if (error.value != null) return;
 
                   onConfirm(oldUrlPrefix, newUrlPrefix, renameFileBox.value);
                   Navigator.pop(context);

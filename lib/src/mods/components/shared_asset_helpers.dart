@@ -1,7 +1,33 @@
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
-import 'package:tts_mod_vault/src/state/mods/mod_model.dart' show ModTypeEnum;
+import 'package:hooks_riverpod/hooks_riverpod.dart' show WidgetRef;
+import 'package:tts_mod_vault/src/state/mods/mod_model.dart'
+    show Mod, ModTypeEnum;
+import 'package:tts_mod_vault/src/state/provider.dart'
+    show deleteAssetsProvider, logProvider;
+import 'package:tts_mod_vault/src/utils.dart' show showSnackBar;
+
+/// Finds the other items that use the asset of [mod] at [assetUrl]. Returns
+/// null after telling the user when this can't be determined.
+Future<Map<ModTypeEnum, List<String>>?> findModsSharingAsset(
+  BuildContext context,
+  WidgetRef ref,
+  String assetUrl,
+  Mod mod,
+) async {
+  final log = ref.read(logProvider.notifier);
+  try {
+    return await ref
+        .read(deleteAssetsProvider.notifier)
+        .getModsSharingAsset(assetUrl, mod.jsonFilePath);
+  } catch (e) {
+    final message = 'Could not check who uses this asset: $e';
+    log.addError(message);
+    if (context.mounted) showSnackBar(context, message);
+    return null;
+  }
+}
 
 /// Returns "This asset is shared with X mods, Y saves."
 String buildSharedAssetSummary(Map<ModTypeEnum, List<String>> sharingMods) {

@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:hooks_riverpod/hooks_riverpod.dart'
-    show HookConsumerWidget, WidgetRef;
+    show HookConsumerWidget, ProviderScope, WidgetRef;
 import 'dart:ui' show ImageFilter;
+import 'package:path/path.dart' as p;
 import 'package:tts_mod_vault/src/mods/components/components.dart'
     show showUpdateUrlsDialog;
 import 'package:tts_mod_vault/src/ui/ui.dart'
@@ -145,7 +146,7 @@ class SelectedModActionsMenu extends HookConsumerWidget {
               await modsNotifier.updateSelectedMod(selectedMod);
               if (downloaded.isNotEmpty) {
                 await modsNotifier.refreshModsWithSharedAssets(downloaded,
-                    excludeJsonFileName: selectedMod.jsonFileName);
+                    excludeJsonFilePath: selectedMod.jsonFilePath);
               }
             },
           ),
@@ -163,10 +164,13 @@ class SelectedModActionsMenu extends HookConsumerWidget {
             final deleteAssetsNotifier =
                 ref.read(deleteAssetsProvider.notifier);
 
+            // [ref] can't be used when this menu is gone after the scan
+            final container = ProviderScope.containerOf(context, listen: false);
+
             // Start scanning for deletable assets
             await deleteAssetsNotifier.scanModAssets(selectedMod);
 
-            final deleteAssetsState = ref.read(deleteAssetsProvider);
+            final deleteAssetsState = container.read(deleteAssetsProvider);
 
             switch (deleteAssetsState.status) {
               case DeleteAssetsStatusEnum.idle:
@@ -212,6 +216,9 @@ class SelectedModActionsMenu extends HookConsumerWidget {
                     t,
                     ref,
                   );
+                } else {
+                  // Nobody can confirm it, and the state blocks other actions
+                  deleteAssetsNotifier.resetState();
                 }
                 break;
 
@@ -226,7 +233,7 @@ class SelectedModActionsMenu extends HookConsumerWidget {
               case DeleteAssetsStatusEnum.error:
                 if (context.mounted) {
                   showSnackBar(context,
-                      deleteAssetsState.statusMessage ?? 'An error occurred');
+                      deleteAssetsState.errorMessage ?? 'An error occurred');
                 }
                 deleteAssetsNotifier.resetState();
                 break;
@@ -247,12 +254,18 @@ class SelectedModActionsMenu extends HookConsumerWidget {
               context,
               ref,
               onConfirm: (oldUrlPrefix, newUrlPrefix, renameFile) async {
-                await ref.read(modsProvider.notifier).updateUrlPrefixes(
-                      selectedMod,
-                      oldUrlPrefix.split('|'),
-                      newUrlPrefix,
-                      renameFile,
-                    );
+                try {
+                  await ref.read(modsProvider.notifier).updateUrlPrefixes(
+                        selectedMod,
+                        oldUrlPrefix.split('|'),
+                        newUrlPrefix,
+                        renameFile,
+                      );
+                } catch (e) {
+                  if (context.mounted) {
+                    showSnackBar(context, 'Updating the URLs failed: $e');
+                  }
+                }
               },
             );
           },
@@ -412,7 +425,7 @@ void _showDeleteConfirmDialog(
       await modsNotifier.updateSelectedMod(selectedMod);
       if (deletedFilenames.isNotEmpty) {
         await modsNotifier.refreshModsWithSharedAssets(deletedFilenames.toSet(),
-            excludeJsonFileName: selectedMod.jsonFileName);
+            excludeJsonFilePath: selectedMod.jsonFilePath);
       }
       deleteAssetsNotifier.resetState();
       break;
@@ -423,7 +436,7 @@ void _showDeleteConfirmDialog(
       if (deletedSharedFilenames.isNotEmpty) {
         await modsNotifier.refreshModsWithSharedAssets(
             deletedSharedFilenames.toSet(),
-            excludeJsonFileName: selectedMod.jsonFileName);
+            excludeJsonFilePath: selectedMod.jsonFilePath);
       }
       deleteAssetsNotifier.resetState();
       break;
@@ -460,19 +473,20 @@ Future<void> _showSharedAssetsDetailsDialog(
   SharedAssetInfo sharedInfo,
   WidgetRef ref,
 ) async {
-  // Get all mods to map jsonFileName to display name
+  // Get all mods to map JSON file paths to display names
   final allMods = ref.read(modsProvider.notifier).getAllMods();
   final modNameMap = {
     for (final mod in allMods)
-      mod.jsonFileName: mod.saveName.isEmpty ? mod.jsonFileName : mod.saveName
+      p.normalize(mod.jsonFilePath):
+          mod.saveName.isEmpty ? mod.jsonFileName : mod.saveName
   };
 
   // Invert the map: asset -> [mods] becomes mod -> [assets]
   final Map<String, List<String>> modToAssets = {};
   for (final entry in sharedInfo.sharedAssetDetails.entries) {
     final assetUrl = entry.key;
-    for (final modJsonFileName in entry.value) {
-      modToAssets.putIfAbsent(modJsonFileName, () => []).add(assetUrl);
+    for (final modJsonFilePath in entry.value) {
+      modToAssets.putIfAbsent(modJsonFilePath, () => []).add(assetUrl);
     }
   }
 
@@ -500,10 +514,11 @@ Future<void> _showSharedAssetsDetailsDialog(
                   itemCount: modEntries.length,
                   itemBuilder: (itemContext, index) {
                     final entry = modEntries[index];
-                    final modJsonFileName = entry.key;
+                    final modJsonFilePath = entry.key;
                     final assetUrls = entry.value;
                     final displayName =
-                        modNameMap[modJsonFileName] ?? modJsonFileName;
+                        modNameMap[modJsonFilePath] ??
+                            p.basenameWithoutExtension(modJsonFilePath);
 
                     return Padding(
                       padding: const EdgeInsets.symmetric(vertical: 4),

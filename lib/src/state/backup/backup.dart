@@ -1,28 +1,26 @@
-import 'dart:io' show Directory, File;
-import 'dart:isolate' show ReceivePort, Isolate;
+import 'dart:io' show File;
+import 'dart:isolate' show Isolate, ReceivePort;
 
-import 'package:archive/archive_io.dart' show ZipFileEncoder;
-import 'package:collection/collection.dart' show IterableExtension;
 import 'package:file_picker/file_picker.dart' show FilePicker;
-import 'package:flutter/material.dart' show debugPrint;
 import 'package:hooks_riverpod/hooks_riverpod.dart' show Ref, StateNotifier;
 import 'package:path/path.dart' as p
-    show basename, basenameWithoutExtension, dirname, join, normalize, relative;
+    show basename, dirname, isWithin, join, normalize;
+import 'package:tts_mod_vault/src/state/backup/backup_isolate.dart'
+    show backupIsolate;
 import 'package:tts_mod_vault/src/state/backup/backup_state.dart'
     show
         BackupCompleteMessage,
         BackupIsolateData,
+        BackupOutcome,
         BackupProgressMessage,
+        BackupResult,
         BackupState,
-        BackupStatusEnum,
-        FilepathsIsolateData;
+        BackupStatusEnum;
 import 'package:tts_mod_vault/src/state/backup/models/existing_backup_model.dart'
     show ExistingBackup;
 import 'package:tts_mod_vault/src/state/bulk_actions/bulk_actions_state.dart'
     show BulkActionsStatusEnum;
-import 'package:tts_mod_vault/src/state/enums/asset_type_enum.dart'
-    show AssetTypeEnum;
-import 'package:tts_mod_vault/src/state/mods/mod_model.dart' show Mod;
+import 'package:tts_mod_vault/src/state/mods/mod_model.dart' show Mod, ModTypeEnum;
 import 'package:tts_mod_vault/src/state/provider.dart'
     show
         bulkActionsProvider,
@@ -31,11 +29,9 @@ import 'package:tts_mod_vault/src/state/provider.dart'
         logProvider,
         settingsProvider;
 import 'package:tts_mod_vault/src/utils.dart'
-    show
-        getBackupFilenameByMod,
-        getFileNameFromURL,
-        newSteamUserContentUrl,
-        oldCloudUrl;
+    show getBackupFilenameByMod, getUniqueBackupFilename;
+import 'package:tts_mod_vault/src/utils/zip_asset_counter.dart'
+    show ZipAssetCounter;
 
 class BackupNotifier extends StateNotifier<BackupState> {
   final Ref ref;
@@ -46,9 +42,19 @@ class BackupNotifier extends StateNotifier<BackupState> {
     state = state.copyWith(message: "");
   }
 
-  Future<void> createBackup(Mod mod, [String? backupDirectory]) async {
+  /// Backs up [mod] to [backupDirectory], or to a folder that the user chooses.
+  ///
+  /// An existing backup is only replaced once the new one is complete. If it has
+  /// assets that the new one would lack, it's kept unless [replaceFullerBackup]
+  /// is set.
+  Future<BackupResult> createBackup(
+    Mod mod, [
+    String? backupDirectory,
+    bool replaceFullerBackup = false,
+  ]) async {
+    final hasDirectory = backupDirectory != null && backupDirectory.isNotEmpty;
     state = state.copyWith(
-      status: backupDirectory != null && backupDirectory.isNotEmpty
+      status: hasDirectory
           ? BackupStatusEnum.backingUp
           : BackupStatusEnum.awaitingBackupFolder,
       currentCount: 0,
@@ -56,189 +62,178 @@ class BackupNotifier extends StateNotifier<BackupState> {
       message: "",
     );
 
-    final backupsDir = ref.read(directoriesProvider).backupsDir;
-
-    final backupDirPath = backupDirectory != null && backupDirectory.isNotEmpty
-        ? backupDirectory
-        : await FilePicker.platform.getDirectoryPath(
-            lockParentWindow: true,
-            initialDirectory: backupsDir.isEmpty ? null : backupsDir,
-          );
-
-    if (backupDirPath == null) {
-      state = state.copyWith(status: BackupStatusEnum.idle);
-      return;
-    }
-
-    state = state.copyWith(status: BackupStatusEnum.backingUp);
-
-    ref.read(logProvider.notifier).addInfo(
-        'Creating backup for: ${mod.saveName} → $backupDirPath');
-
+    BackupResult result;
     try {
-      final filepathsData = FilepathsIsolateData(
-        mod,
-        {
-          for (final type in AssetTypeEnum.values)
-            type:
-                ref.read(directoriesProvider.notifier).getDirectoryByType(type)
-        },
-      );
+      final backupDirPath =
+          hasDirectory ? backupDirectory : await _pickBackupDirectory();
+      if (backupDirPath == null) {
+        return const BackupResult(BackupOutcome.cancelled);
+      }
 
-      final filePaths =
-          await Isolate.run(() => _getFilePathsIsolate(filepathsData));
-      final totalAssetCount = filePaths.$2;
+      state = state.copyWith(status: BackupStatusEnum.backingUp);
+      ref
+          .read(logProvider.notifier)
+          .addInfo('Creating backup for: ${mod.saveName} → $backupDirPath');
 
-      final receivePort = ReceivePort();
-      final forceBackupJsonFilename =
-          ref.read(settingsProvider).forceBackupJsonFilename;
-      final backupFileName =
-          getBackupFilenameByMod(mod, forceBackupJsonFilename);
-      final targetBackupFilePath = p.join(backupDirPath, backupFileName);
-
-      final modsDir = Directory(ref.read(directoriesProvider).modsDir);
-      final savesDir = Directory(ref.read(directoriesProvider).savesDir);
-
-      final isolateData = BackupIsolateData(
-        filePaths: filePaths.$1,
-        targetBackupFilePath: targetBackupFilePath,
-        modsParentPath: modsDir.parent.path,
-        savesParentPath: savesDir.parent.path,
-        savesPath: savesDir.path,
-        sendPort: receivePort.sendPort,
-      );
-
-      // Start the isolate
-      await Isolate.spawn(_backupIsolate, isolateData);
-
-      // Listen for messages from isolate
-      await for (final message in receivePort) {
-        if (message is BackupProgressMessage) {
-          state = state.copyWith(
-            currentCount: message.current,
-            totalCount: message.total,
-          );
-        } else if (message is BackupCompleteMessage) {
-          receivePort.close();
-
-          if (message.success) {
-            // Add new backup to state
-            final backupFile = File(targetBackupFilePath);
-            final backupFileSize =
-                backupFile.existsSync() ? backupFile.lengthSync() : 0;
-            final sizeMb = (backupFileSize / 1024 / 1024).toStringAsFixed(1);
-            ref.read(logProvider.notifier).addSuccess(
-                'Backup created: ${p.basename(targetBackupFilePath)} ($sizeMb MB)');
-            final newBackup = ExistingBackup(
-              filename: backupFileName,
-              filepath: targetBackupFilePath,
-              parentFolderName: p.basename(p.dirname(targetBackupFilePath)),
-              lastModifiedTimestamp:
-                  DateTime.now().millisecondsSinceEpoch ~/ 1000,
-              totalAssetCount: totalAssetCount,
-              fileSize: backupFileSize,
-            );
-            ref.read(existingBackupsProvider.notifier).addBackup(newBackup);
-          }
-
-          if (ref.read(bulkActionsProvider).status ==
-              BulkActionsStatusEnum.idle) {
-            state = state.copyWith(message: message.message);
-          }
-          break;
-        }
+      result = await _createBackupIn(backupDirPath, mod, replaceFullerBackup);
+      if (result.isCreated && mod.isAudioExcluded) {
+        result = result.withMessage(
+            '${result.message}\nIts audio assets are excluded.');
       }
     } catch (e) {
-      debugPrint('createBackup - error: ${e.toString()}');
-      ref.read(logProvider.notifier).addError(
-          'Backup failed for "${mod.saveName}": $e');
-      state = state.copyWith(message: e.toString());
+      result = BackupResult(BackupOutcome.failed, message: e.toString());
     } finally {
       state = state.copyWith(status: BackupStatusEnum.idle);
     }
+
+    _logResult(mod, result);
+    // The caller asks the user what to do when the existing backup was kept
+    if (ref.read(bulkActionsProvider).status == BulkActionsStatusEnum.idle &&
+        result.outcome != BackupOutcome.keptExisting) {
+      state = state.copyWith(message: result.message);
+    }
+    return result;
   }
-}
 
-(List<String>, int) _getFilePathsIsolate(FilepathsIsolateData data) {
-  final filePaths = <String>[];
+  Future<String?> _pickBackupDirectory() {
+    final backupsDir = ref.read(directoriesProvider).backupsDir;
+    return FilePicker.platform.getDirectoryPath(
+      lockParentWindow: true,
+      initialDirectory: backupsDir.isEmpty ? null : backupsDir,
+    );
+  }
 
-  for (final type in AssetTypeEnum.values) {
-    final dirPath = data.directories[type];
-    if (dirPath == null) continue;
+  Future<BackupResult> _createBackupIn(
+    String backupDirPath,
+    Mod mod,
+    bool replaceFullerBackup,
+  ) async {
+    final directories = ref.read(directoriesProvider);
+    if (![directories.modsDir, directories.savesDir]
+        .any((folder) => p.isWithin(folder, mod.jsonFilePath))) {
+      return BackupResult(BackupOutcome.failed,
+          message: 'Only items in the Mods and Saves folders can be backed up. '
+              'This one is at ${mod.jsonFilePath}');
+    }
+    final backupFileName = await _getBackupFileName(backupDirPath, mod);
+    final receivePort = ReceivePort();
+    final data = BackupIsolateData(
+      jsonFilePath: mod.jsonFilePath,
+      imageFilePath: mod.imageFilePath,
+      assetFilePaths:
+          mod.getAllAssets().map((asset) => asset.filePath).nonNulls.toList(),
+      targetBackupFilePath: p.join(backupDirPath, backupFileName),
+      modsPath: p.normalize(directories.modsDir),
+      savesPath: p.normalize(directories.savesDir),
+      replaceFullerBackup: replaceFullerBackup,
+      sendPort: receivePort.sendPort,
+    );
+    final partFile = File(data.partFilePath);
 
-    final directory = Directory(dirPath);
-    if (!directory.existsSync()) continue;
-
-    final files = directory.listSync();
-    data.mod.getAssetsByType(type).forEach((asset) {
-      if (asset.filePath == null) return;
-
-      final newUrlBase = p.basenameWithoutExtension(asset.filePath!);
-      final oldUrlBase = newUrlBase.replaceFirst(
-        getFileNameFromURL(newSteamUserContentUrl),
-        getFileNameFromURL(oldCloudUrl),
-      );
-
-      final match = files.firstWhereOrNull((file) {
-        final base = p.basenameWithoutExtension(file.path);
-        return base.startsWith(newUrlBase) || base.startsWith(oldUrlBase);
-      });
-
-      if (match != null && match.path.isNotEmpty) {
-        filePaths.add(p.normalize(match.path));
+    try {
+      final result = await _runIsolate(data, receivePort);
+      if (result.isCreated) {
+        await partFile.rename(data.targetBackupFilePath);
+        _addToExistingBackups(data, result);
       }
-    });
+      return result;
+    } finally {
+      receivePort.close();
+      if (await partFile.exists()) await partFile.delete();
+    }
   }
 
-  final assetFilesCount = filePaths.length;
+  /// A name in [folder] that is free or belongs to an older backup of [mod].
+  Future<String> _getBackupFileName(String folder, Mod mod) async {
+    final name = getBackupFilenameByMod(
+        mod, ref.read(settingsProvider).forceBackupJsonFilename);
+    final itemId =
+        ref.read(directoriesProvider.notifier).getItemId(mod.jsonFilePath);
+    final uniqueName = getUniqueBackupFilename(name, itemId);
 
-  // Add JSON and image filepaths
-  filePaths.add(data.mod.jsonFilePath);
-  if (data.mod.imageFilePath != null && data.mod.imageFilePath!.isNotEmpty) {
-    filePaths.add(data.mod.imageFilePath!);
+    if (await File(p.join(folder, uniqueName)).exists()) return uniqueName;
+    if (!await File(p.join(folder, name)).exists()) return name;
+
+    final summary = await ZipAssetCounter.readSummary(p.join(folder, name));
+    // Mods have a unique file name, so one that was moved is still the same.
+    // Another save can have the same name, and its backup must not be lost.
+    final isOwn = summary.itemId == null ||
+        summary.itemId == itemId ||
+        mod.modType == ModTypeEnum.mod &&
+            ref
+                .read(existingBackupsProvider.notifier)
+                .isBackupOf(summary.itemId, mod);
+    return isOwn ? name : uniqueName;
   }
 
-  return (filePaths, assetFilesCount);
-}
+  /// Returns when the isolate has ended, so that none of its files are open.
+  Future<BackupResult> _runIsolate(
+      BackupIsolateData data, ReceivePort receivePort) async {
+    BackupResult? result;
+    Object? error;
 
-void _backupIsolate(BackupIsolateData data) async {
-  try {
-    final encoder = ZipFileEncoder();
-    encoder.create(data.targetBackupFilePath);
-
-    for (int i = 0; i < data.filePaths.length; i++) {
-      final filePath = data.filePaths[i];
-      final file = File(filePath);
-
-      if (!await file.exists()) {
-        continue;
-      }
-
-      try {
-        final isInSavesPath = filePath.startsWith(p.normalize(data.savesPath));
-
-        final relativePath = p.relative(
-          filePath,
-          from: isInSavesPath ? data.savesParentPath : data.modsParentPath,
+    await Isolate.spawn(
+      backupIsolate,
+      data,
+      onError: receivePort.sendPort,
+      onExit: receivePort.sendPort,
+    );
+    await for (final message in receivePort) {
+      if (message is BackupProgressMessage) {
+        state = state.copyWith(
+          currentCount: message.current,
+          totalCount: message.total,
         );
-
-        await encoder.addFile(file, relativePath);
-
-        data.sendPort.send(
-          BackupProgressMessage(i + 1, data.filePaths.length),
-        );
-      } catch (e) {
-        debugPrint('Error adding file $filePath: $e');
+      } else if (message is BackupCompleteMessage) {
+        result = message.result;
+      } else if (message is List) {
+        error = message.first;
+      } else if (message == null) {
+        break;
       }
     }
 
-    await encoder.close();
+    return result ??
+        BackupResult(BackupOutcome.failed,
+            message: 'The backup process stopped: ${error ?? 'unknown reason'}');
+  }
 
-    data.sendPort.send(BackupCompleteMessage(
-      true,
-      'Backup has been created at ${data.targetBackupFilePath}',
-    ));
-  } catch (e) {
-    data.sendPort.send(BackupCompleteMessage(false, e.toString()));
+  void _addToExistingBackups(BackupIsolateData data, BackupResult result) {
+    final path = data.targetBackupFilePath;
+    ref.read(existingBackupsProvider.notifier).addBackup(ExistingBackup(
+          filename: p.basename(path),
+          filepath: path,
+          parentFolderName: p.basename(p.dirname(path)),
+          lastModifiedTimestamp: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+          totalAssetCount: data.assetFilePaths
+              .where((path) => !result.unreadable.containsKey(path))
+              .length,
+          fileSize: File(path).lengthSync(),
+          itemId: ref
+              .read(directoriesProvider.notifier)
+              .getItemId(data.jsonFilePath),
+        ));
+  }
+
+  void _logResult(Mod mod, BackupResult result) {
+    final log = ref.read(logProvider.notifier);
+    switch (result.outcome) {
+      case BackupOutcome.created:
+        log.addSuccess(result.message);
+        if (result.unreadable.isNotEmpty) {
+          final details = result.unreadable.entries
+              .map((e) => '${e.key}: ${e.value}')
+              .join('\n');
+          log.addWarning('${result.unreadable.length} file(s) of '
+              '"${mod.saveName}" could not be read and are not in the backup:\n'
+              '$details');
+        }
+      case BackupOutcome.cancelled:
+        break;
+      case BackupOutcome.keptExisting:
+        log.addWarning('No new backup of "${mod.saveName}". ${result.message}');
+      case BackupOutcome.failed:
+        log.addError('Backup failed for "${mod.saveName}": ${result.message}');
+    }
   }
 }

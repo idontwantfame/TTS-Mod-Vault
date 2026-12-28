@@ -1,15 +1,18 @@
 import 'package:flutter/material.dart';
-import 'package:hive_ce_flutter/hive_flutter.dart' show Hive, HiveX;
-import 'package:hooks_riverpod/hooks_riverpod.dart' show ProviderScope;
+import 'package:hooks_riverpod/hooks_riverpod.dart'
+    show ProviderContainer, UncontrolledProviderScope;
 import 'package:package_info_plus/package_info_plus.dart' show PackageInfo;
 import 'package:window_manager/window_manager.dart'
     show WindowOptions, windowManager;
 import 'src/app.dart' show App;
+import 'src/error_handling.dart' show logUncaughtErrors;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  final container = ProviderContainer();
+  logUncaughtErrors(container);
+
   await windowManager.ensureInitialized();
-  await Hive.initFlutter('TTS Mod Vault');
 
   final packageInfo = await PackageInfo.fromPlatform();
 
@@ -24,5 +27,5 @@ void main() async {
     await windowManager.focus();
   });
 
-  runApp(ProviderScope(child: App()));
+  runApp(UncontrolledProviderScope(container: container, child: App()));
 }

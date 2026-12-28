@@ -203,6 +203,7 @@ class MultiSelectView extends HookConsumerWidget {
                     context: context,
                     builder: (context) => BulkDeleteDialog(
                       title: 'Delete assets',
+                      itemCount: selectedMods.length,
                       onConfirm: (deletionOption) {
                         ref
                             .read(bulkActionsProvider.notifier)

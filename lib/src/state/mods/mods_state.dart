@@ -22,4 +22,16 @@ class ModsState {
       savedObjects: savedObjects ?? this.savedObjects,
     );
   }
+
+  List<Mod> getItems(ModTypeEnum type) => switch (type) {
+        ModTypeEnum.mod => mods,
+        ModTypeEnum.save => saves,
+        ModTypeEnum.savedObject => savedObjects,
+      };
+
+  ModsState withItems(ModTypeEnum type, List<Mod> items) => switch (type) {
+        ModTypeEnum.mod => copyWith(mods: items),
+        ModTypeEnum.save => copyWith(saves: items),
+        ModTypeEnum.savedObject => copyWith(savedObjects: items),
+      };
 }

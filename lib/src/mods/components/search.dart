@@ -5,7 +5,7 @@ import 'package:flutter_hooks/flutter_hooks.dart'
 import 'package:hooks_riverpod/hooks_riverpod.dart'
     show HookConsumerWidget, StateProvider, WidgetRef;
 import 'package:tts_mod_vault/src/state/provider.dart'
-    show actionInProgressProvider, appThemeDataProvider, selectedModTypeProvider;
+    show isListLockedProvider, appThemeDataProvider, selectedModTypeProvider;
 import 'package:tts_mod_vault/src/ui/ui.dart' show AppTooltip, TooltipStrings;
 
 class Search extends HookConsumerWidget {
@@ -22,9 +22,17 @@ class Search extends HookConsumerWidget {
     final debounceTimer = useRef<Timer?>(null);
     final isExpanded = useState(false);
 
+    final searchedModType = useRef(selectedModType);
+
     useEffect(() {
+      if (searchedModType.value == selectedModType) return null;
+
+      searchedModType.value = selectedModType;
+      debounceTimer.value?.cancel();
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!context.mounted) return;
         controller.clear();
+        ref.read(searchQueryProvider.notifier).state = '';
         isExpanded.value = false;
       });
       return null;
@@ -57,7 +65,7 @@ class Search extends HookConsumerWidget {
     }, []);
 
     void onSearchChanged(String value) {
-      if (ref.read(actionInProgressProvider)) return;
+      if (ref.read(isListLockedProvider)) return;
 
       debounceTimer.value?.cancel();
 

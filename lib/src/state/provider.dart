@@ -1,6 +1,7 @@
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:tts_mod_vault/src/models/log_entry.dart';
 import 'package:tts_mod_vault/src/providers/log_provider.dart';
+import 'package:tts_mod_vault/src/state/action_lock.dart';
 import 'package:tts_mod_vault/src/state/asset/existing_assets_state.dart';
 import 'package:tts_mod_vault/src/state/asset/existing_assets.dart';
 import 'package:tts_mod_vault/src/state/backup/backup_cache.dart';
@@ -186,23 +187,19 @@ final sortAndFilterProvider =
 
 final refreshingSharedAssetsProvider = StateProvider<bool>((ref) => false);
 
-final actionInProgressProvider = Provider<bool>((ref) {
-  final modsAsyncValue = ref.watch(modsProvider);
-  final bulkActionStatus = ref.watch(bulkActionsProvider).status;
-  final cleanUpStatus = ref.watch(cleanupProvider).status;
-  final deleteAssetsStatus = ref.watch(deleteAssetsProvider).status;
-  final backupStatus = ref.watch(backupProvider).status;
-  final deletingBackup = ref.watch(existingBackupsProvider).deletingBackup;
-  final refreshingSharedAssets = ref.watch(refreshingSharedAssetsProvider);
+final exclusiveActionProvider =
+    StateNotifierProvider<ExclusiveActionNotifier, bool>(
+  (ref) => ExclusiveActionNotifier(ref),
+);
 
-  return deleteAssetsStatus != DeleteAssetsStatusEnum.idle ||
-      cleanUpStatus != CleanUpStatusEnum.idle ||
-      backupStatus != BackupStatusEnum.idle ||
-      bulkActionStatus != BulkActionsStatusEnum.idle ||
-      modsAsyncValue is AsyncLoading ||
-      deletingBackup ||
-      refreshingSharedAssets;
-});
+/// Whether an action is running, so that no other one may start.
+final actionInProgressProvider =
+    Provider<bool>((ref) => isActionInProgress(ref.watch));
+
+/// Whether the lists and the selection must stay as they are. Unlike other
+/// actions, the download of a single mod doesn't depend on them.
+final isListLockedProvider = Provider<bool>(
+    (ref) => isActionInProgress(ref.watch, except: downloadProvider));
 
 final backupSortAndFilterProvider = StateNotifierProvider<
     BackupSortAndFilterNotifier, BackupSortAndFilterState>(
@@ -283,7 +280,7 @@ final filteredModsProvider = Provider<List<Mod>>((ref) {
   Set<String> selectedFolders = switch (selectedModType) {
     ModTypeEnum.mod => sortAndFilter.filteredModsFolders,
     ModTypeEnum.save => sortAndFilter.filteredSavesFolders,
-    ModTypeEnum.savedObject => sortAndFilter.filteredSavesFolders,
+    ModTypeEnum.savedObject => sortAndFilter.filteredSavedObjectsFolders,
   };
 
   // Filter mods

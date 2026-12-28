@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart' show ProviderScope;
 import 'package:tts_mod_vault/src/state/provider.dart' show appThemeDataProvider;
 import 'package:tts_mod_vault/src/ui/ui.dart' show AppTooltip;
-import 'package:tts_mod_vault/src/settings/settings_dialog.dart'
+import 'package:tts_mod_vault/src/settings/section_header.dart'
     show SectionHeader;
 
 class EditableStringList extends StatelessWidget {

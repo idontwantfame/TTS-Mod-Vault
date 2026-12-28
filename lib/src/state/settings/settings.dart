@@ -1,6 +1,4 @@
-import 'dart:convert' show json;
-
-import 'package:flutter/material.dart' show debugPrint;
+import 'package:collection/collection.dart' show DeepCollectionEquality;
 import 'package:hooks_riverpod/hooks_riverpod.dart' show Ref, StateNotifier;
 import 'package:tts_mod_vault/src/state/provider.dart'
     show downloadProvider, logProvider, storageProvider;
@@ -12,26 +10,40 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
 
   SettingsNotifier(this.ref) : super(SettingsState.defaultState());
 
+  /// Loads the saved settings. Those that can't be read get their default, and a
+  /// copy of all saved settings is kept then.
   Future<void> initializeSettings() async {
-    final settingsJson = ref.read(storageProvider).getSettings();
+    final storage = ref.read(storageProvider);
+    var newState = SettingsState.defaultState();
+    String? problem;
 
-    SettingsState newState = SettingsState.defaultState();
-
-    if (settingsJson != null) {
-      try {
-        newState = SettingsState.fromJson(settingsJson);
-        debugPrint('Loaded settings from json');
-      } catch (e) {
-        debugPrint('Failed to load settings from json: $e');
-        ref.read(logProvider.notifier).addWarning(
-            'Failed to load saved settings, using defaults: $e');
-        newState = SettingsState.defaultState();
+    try {
+      final saved = storage.getSettings();
+      if (saved != null) {
+        newState = SettingsState.fromJson(saved);
+        final unreadable = _findUnreadable(saved, newState.toJson());
+        if (unreadable.isNotEmpty) problem = unreadable.join(', ');
       }
+    } catch (e) {
+      problem = '$e';
     }
 
-    debugPrint('initializeSettings - ${json.encode(newState.toJson())}');
-    saveSettings(newState);
+    if (problem != null) {
+      ref.read(logProvider.notifier).addWarning(
+          'Some saved settings could not be read, using defaults: $problem');
+      await storage.keepUnreadableSettings();
+    }
+    await saveSettings(newState);
   }
+
+  List<String> _findUnreadable(
+          Map<String, dynamic> saved, Map<String, dynamic> loaded) =>
+      [
+        for (final MapEntry(key: name, :value) in loaded.entries)
+          if (saved[name] != null &&
+              !const DeepCollectionEquality().equals(saved[name], value))
+            name,
+      ];
 
   Future<void> saveSettings(SettingsState newState) async {
     final proxyChanged = state.proxyUrl != newState.proxyUrl;
@@ -42,10 +54,5 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
     if (proxyChanged) {
       ref.read(downloadProvider.notifier).updateProxySettings();
     }
-  }
-
-  Future<void> resetToDefaultSettings() async {
-    ref.read(logProvider.notifier).addInfo('Settings reset to defaults');
-    await saveSettings(SettingsState.defaultState());
   }
 }

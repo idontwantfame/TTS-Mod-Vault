@@ -21,7 +21,7 @@ TTS Mod Vault is an actively maintained alternative to [TTS Mod Backup](https://
 - **Reworked UI** — top navigation bar, collapsible mod info panel, resizable log console, new dark theme system with multiple palettes
 - **Download Workshop mod by URL** — paste a full Steam Workshop URL to download the mod and all its assets in one step
 - **Force re-download all assets** — re-fetch every asset regardless of local cache state
-- **HTTP / SOCKS5 proxy support** — route all downloads through a proxy configured in Settings → Network
+- **HTTP proxy support** — route all requests through a proxy configured in Settings → Network
 - **Improved download performance** — image processing and BSON conversion run off the main thread; downloads no longer block the UI
 - **Comprehensive logging** — per-level filter chips, batch progress milestones, structured log lines with severity prefix
 - **UI tooltips** — every interactive element has a descriptive hover tooltip
@@ -34,6 +34,7 @@ TTS Mod Vault is an actively maintained alternative to [TTS Mod Backup](https://
 - **Download** – Download all assets to the local cache used by Tabletop Simulator
 - **Backup** – Create backups in the .ttsmod file format
 - **Backups tab** – Browse and manage all your backup files
+- **Rename old backups** – Give backups from version 1.0 and 1.1 their current names, so that they are recognised
 - **Import Backups** – Import .ttsmod files created by TTS Mod Vault or TTS Mod Backup
 - **JSON Import** – Import mod JSON files directly
 - **Backup state** – See which mods have a backup file and whether it is out of date or up to date
@@ -78,7 +79,7 @@ TTS Mod Vault is an actively maintained alternative to [TTS Mod Backup](https://
 - Separately set paths for your Mods folder and Saves folder
 - Custom Asset URL font size
 - Exclude audio, subfolders, and domains
-- HTTP / SOCKS5 proxy with test connection button
+- HTTP proxy with test connection button
 
 ## Installation
 
@@ -86,13 +87,19 @@ TTS Mod Vault is an actively maintained alternative to [TTS Mod Backup](https://
 
 Download the latest `.zip` from [GitHub Releases](https://github.com/idontwantfame/TTS-Mod-Vault/releases), extract it, and run the `.exe` file.
 
+The application is not signed, so Windows may show a SmartScreen warning when you first start it.
+
 ### Linux
 
-Download the latest `.zip` from [GitHub Releases](https://github.com/idontwantfame/TTS-Mod-Vault/releases), extract it, and run the executable.
+Download the latest `.tar.gz` from [GitHub Releases](https://github.com/idontwantfame/TTS-Mod-Vault/releases), extract it, and run `tts_mod_vault`.
+
+To add the application to your menu, run `./install-menu-entry.sh` in the extracted folder. Run it again if you move the folder.
 
 ### macOS (Apple Silicon)
 
-Download the latest `.dmg` from [GitHub Releases](https://github.com/idontwantfame/TTS-Mod-Vault/releases), open it, and drag the application to your Applications folder.
+Download the latest `.zip` from [GitHub Releases](https://github.com/idontwantfame/TTS-Mod-Vault/releases), extract it, and move the application to your Applications folder.
+
+The application is not notarized by Apple, so macOS may block it when you first start it. You can allow it in System Settings → Privacy & Security.
 
 ## Building from Source
 

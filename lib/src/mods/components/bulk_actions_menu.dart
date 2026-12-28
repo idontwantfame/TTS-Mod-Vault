@@ -213,6 +213,7 @@ class _BulkActionsDropDownButton extends HookConsumerWidget {
               context: context,
               builder: (context) => BulkDeleteDialog(
                 title: 'Delete all assets',
+                itemCount: ref.read(filteredModsProvider).length,
                 onConfirm: (deletionOption) {
                   ref.read(bulkActionsProvider.notifier).deleteAssetsAllMods(
                         ref.read(filteredModsProvider),

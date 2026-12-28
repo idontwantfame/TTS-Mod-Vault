@@ -91,14 +91,6 @@ class LoggingNotifier extends StateNotifier<LoggingState> {
         metadata: {'fileName': fileName, 'error': error});
   }
 
-  void logProxyConfiguration(String? proxyUrl) {
-    if (proxyUrl != null && proxyUrl.isNotEmpty) {
-      addLog(LogLevel.info, 'Proxy configured: $proxyUrl', category: 'Network');
-    } else {
-      addLog(LogLevel.info, 'Proxy disabled', category: 'Network');
-    }
-  }
-
   void toggleVisibility() {
     state = state.copyWith(isVisible: !state.isVisible);
   }

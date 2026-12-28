@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart'
     show AsyncValueX, ConsumerWidget, HookConsumerWidget, WidgetRef;
+import 'package:path/path.dart' as p;
 import 'package:tts_mod_vault/src/mods/components/components.dart'
     show
         DownloadModsDialog,
@@ -19,6 +20,8 @@ import 'package:tts_mod_vault/src/ui/ui.dart';
 import 'package:tts_mod_vault/src/mods/components/filter_button.dart'
     show FilterButton;
 import 'package:tts_mod_vault/src/mods/components/slim_tab.dart' show SlimTab;
+import 'package:tts_mod_vault/src/mods/components/toolbar_action_button.dart'
+    show ToolbarActionButton;
 import 'package:tts_mod_vault/src/logging/logging_console.dart'
     show LoggingConsole;
 import 'package:tts_mod_vault/src/state/mods/mod_model.dart' show ModTypeEnum;
@@ -33,13 +36,17 @@ import 'package:tts_mod_vault/src/state/provider.dart'
         importBackupProvider,
         loaderProvider,
         loadingMessageProvider,
+        logProvider,
         loggingProvider,
         modsProvider,
         modsSearchQueryProvider,
-        selectedModTypeProvider,
-        settingsProvider;
+        selectedModTypeProvider;
 import 'package:tts_mod_vault/src/utils.dart'
-    show showConfirmDialog, showConfirmDialogWithCheckbox, showSnackBar;
+    show
+        askAboutJsonConflict,
+        showConfirmDialog,
+        showConfirmDialogWithCheckbox,
+        showSnackBar;
 
 class ModsPage extends HookConsumerWidget {
   const ModsPage({super.key});
@@ -62,7 +69,10 @@ class ModsPage extends HookConsumerWidget {
       error: (e, st) => Center(
         child: Padding(
           padding: const EdgeInsets.only(right: 40),
-          child: ErrorMessage(e: e),
+          child: ErrorMessage(
+            e: e,
+            onRetry: () => ref.read(loaderProvider).refreshAppData(),
+          ),
         ),
       ),
       loading: () => Center(
@@ -77,6 +87,45 @@ class ModsPage extends HookConsumerWidget {
 
 class ModsColumn extends ConsumerWidget {
   const ModsColumn({super.key});
+
+  /// Asks before an existing file is replaced.
+  Future<void> _importJson(
+    BuildContext context,
+    WidgetRef ref,
+    String jsonPath,
+    String folder,
+    ModTypeEnum modType,
+    String? imagePath,
+  ) async {
+    final importNotifier = ref.read(importBackupProvider.notifier);
+    final log = ref.read(logProvider.notifier);
+
+    Future<void> import({bool replaceExisting = false}) async {
+      try {
+        await importNotifier.importJson(
+              jsonPath,
+              folder,
+              modType,
+              imagePath,
+              replaceExisting: replaceExisting,
+            );
+        if (context.mounted) showSnackBar(context, 'JSON file imported');
+      } catch (e) {
+        log.addError('Importing "$jsonPath" failed: $e');
+        if (context.mounted) showSnackBar(context, 'Import failed: $e');
+      }
+    }
+
+    final fileName = p.basename(jsonPath);
+    if (!File(p.join(folder, fileName)).existsSync()) return import();
+
+    showConfirmDialog(
+      context,
+      '"$fileName" already exists in this folder. Do you want to replace it?\n\n'
+      'The current file is kept as "$fileName.bak".',
+      () => import(replaceExisting: true),
+    );
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -114,7 +163,7 @@ class ModsColumn extends ConsumerWidget {
                   child: FilterButton()),
               _Divider(),
               // Data actions
-              _ActionBtn(
+              ToolbarActionButton(
                 icon: Icons.refresh,
                 tooltip: TooltipStrings.navRefresh,
                 disabled: actionInProgress,
@@ -128,52 +177,54 @@ class ModsColumn extends ConsumerWidget {
                       'Reloads everything from files instead of cache.',
                 ),
               ),
-              _ActionBtn(
+              ToolbarActionButton(
                 icon: Icons.delete_sweep,
                 tooltip: TooltipStrings.navCleanup,
                 tier: AppTooltipTier.complex,
                 disabled: actionInProgress,
                 onPressed: () async {
                   final cleanupNotifier = ref.read(cleanupProvider.notifier);
+                  // This page is gone when the user changes the tab meanwhile
+                  final navigator = Navigator.of(context);
                   await cleanupNotifier.startCleanup((count) {
-                    if (count > 0) {
-                      final types =
-                          ref.read(settingsProvider).showSavedObjects
-                              ? 'mods, saves and saved objects'
-                              : 'mods and saves';
+                    if (!navigator.mounted) {
+                      cleanupNotifier.resetState();
+                    } else if (count > 0) {
                       showConfirmDialog(
-                        context,
-                        '$count asset files found that are not used by any of your $types.\n\nAre you sure you want to delete them?',
+                        navigator.context,
+                        '$count asset files found that are not used by any of your mods, saves and saved objects.\n\nAre you sure you want to delete them?',
                         () async => cleanupNotifier.executeDelete(),
                         () => cleanupNotifier.resetState(),
                       );
                     } else {
-                      showSnackBar(context, 'No files found to delete');
+                      showSnackBar(
+                          navigator.context, 'No files found to delete');
                     }
                   });
                 },
               ),
-              _ActionBtn(
+              ToolbarActionButton(
                 icon: Icons.unarchive,
                 tooltip: TooltipStrings.navImportBackup,
                 disabled: actionInProgress,
                 onPressed: () =>
-                    ref.read(bulkActionsProvider.notifier).importBackups(),
+                    ref.read(bulkActionsProvider.notifier).importBackups(
+                          onJsonConflict: askAboutJsonConflict(context),
+                        ),
               ),
-              _ActionBtn(
+              ToolbarActionButton(
                 icon: Icons.upload_file,
                 tooltip: TooltipStrings.navImportJson,
                 disabled: actionInProgress,
                 onPressed: () => showDialog(
                   context: context,
                   builder: (ctx) => ImportJsonDialog(
-                    onConfirm: (path, dest, modType, png) => ref
-                        .read(importBackupProvider.notifier)
-                        .importJson(path, dest, modType, png),
+                    onConfirm: (path, dest, modType, png) =>
+                        _importJson(context, ref, path, dest, modType, png),
                   ),
                 ),
               ),
-              _ActionBtn(
+              ToolbarActionButton(
                 icon: Icons.download,
                 tooltip: TooltipStrings.navDownload,
                 disabled: actionInProgress,
@@ -203,7 +254,7 @@ class ModsColumn extends ConsumerWidget {
                   ),
                 ),
               // Activity log toggle
-              _ActionBtn(
+              ToolbarActionButton(
                 icon: Icons.terminal,
                 tooltip: TooltipStrings.navToggleLog,
                 onPressed: () =>
@@ -267,49 +318,6 @@ class _ToolbarBtn extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return AppTooltip(message: tooltip, child: child);
-  }
-}
-
-/// Styled icon action button for the toolbar
-class _ActionBtn extends ConsumerWidget {
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback? onPressed;
-  final bool disabled;
-  final AppTooltipTier tier;
-
-  const _ActionBtn({
-    required this.icon,
-    required this.tooltip,
-    this.onPressed,
-    this.disabled = false,
-    this.tier = AppTooltipTier.standard,
-  });
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final t = ref.watch(appThemeDataProvider);
-    final active = onPressed != null && !disabled;
-    return AppTooltip(
-      message: tooltip,
-      tier: tier,
-      child: GestureDetector(
-        onTap: active ? onPressed : null,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          padding: const EdgeInsets.all(6),
-          decoration: BoxDecoration(
-            color: Colors.transparent,
-            borderRadius: BorderRadius.circular(5),
-          ),
-          child: Icon(
-            icon,
-            size: 17,
-            color: active ? t.textSecondary : t.textMuted,
-          ),
-        ),
-      ),
-    );
   }
 }
 

@@ -12,6 +12,8 @@ import 'package:tts_mod_vault/src/state/provider.dart'
     show appThemeDataProvider, modsProvider, selectedModTypeProvider;
 import 'package:tts_mod_vault/src/ui/ui.dart'
     show AppDialog, AppButton, AppTextField, AppButtonVariant;
+import 'package:tts_mod_vault/src/utils/asset_url_editor.dart'
+    show findAssetUrlError;
 
 void showReplaceUrlDialog(
   BuildContext context,
@@ -52,6 +54,7 @@ class ReplaceUrlDialog extends HookConsumerWidget {
     final textFieldController = useTextEditingController();
     final renameFileBox = useState(asset.fileExists);
     final replacingUrl = useState(false);
+    final error = useState<String?>(null);
 
     return Stack(
       children: [
@@ -97,6 +100,10 @@ class ReplaceUrlDialog extends HookConsumerWidget {
                 controller: textFieldController,
                 hintText: 'Enter new URL',
               ),
+              if (error.value case final message?) ...[
+                SizedBox(height: 8),
+                Text(message, style: TextStyle(color: Colors.red)),
+              ],
               if (asset.fileExists) ...[
                 SizedBox(height: 8),
                 Row(
@@ -136,7 +143,8 @@ class ReplaceUrlDialog extends HookConsumerWidget {
               label: 'Apply',
               onPressed: () async {
                 final newUrl = textFieldController.text.trim();
-                if (newUrl.isEmpty) return;
+                error.value = findAssetUrlError(newUrl);
+                if (error.value != null) return;
 
                 try {
                   replacingUrl.value = true;
@@ -153,9 +161,9 @@ class ReplaceUrlDialog extends HookConsumerWidget {
                     Navigator.pop(context);
                   }
                 } catch (e) {
-                  debugPrint('Replacing URL error: $e');
+                  if (context.mounted) error.value = 'Nothing was changed. $e';
                 } finally {
-                  replacingUrl.value = false;
+                  if (context.mounted) replacingUrl.value = false;
                 }
               },
               icon: Icon(Icons.edit),

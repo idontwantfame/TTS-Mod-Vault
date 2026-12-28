@@ -15,6 +15,7 @@ import 'package:tts_mod_vault/src/settings/settings_dialog.dart'
     show SettingsDialog;
 import 'package:tts_mod_vault/src/help_dialog.dart' show showHelpDialog;
 import 'package:tts_mod_vault/src/ui/ui.dart';
+import 'package:tts_mod_vault/src/utils.dart' show showIfActionInProgress;
 
 class TopNavBar extends ConsumerWidget {
   const TopNavBar({super.key});
@@ -106,10 +107,14 @@ class TopNavBar extends ConsumerWidget {
             message: TooltipStrings.navSettings,
             child: _NavButton(
               icon: Icons.settings,
-              onPressed: () => showDialog(
-                context: context,
-                builder: (ctx) => const SettingsDialog(),
-              ),
+              onPressed: () {
+                if (showIfActionInProgress(context, ref)) return;
+
+                showDialog(
+                  context: context,
+                  builder: (ctx) => const SettingsDialog(),
+                );
+              },
             ),
           ),
           const SizedBox(width: 4),

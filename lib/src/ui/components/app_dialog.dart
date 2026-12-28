@@ -48,7 +48,7 @@ class AppDialog extends ConsumerWidget {
                   ),
                   const SizedBox(height: 16),
                 ],
-                content,
+                Flexible(child: content),
                 if (actions.isNotEmpty) ...[
                   const SizedBox(height: 20),
                   Row(

@@ -10,11 +10,13 @@ import 'package:tts_mod_vault/src/ui/ui.dart'
 
 class BulkDeleteDialog extends HookConsumerWidget {
   final String title;
+  final int itemCount;
   final Function(PostBackupDeletionEnum deletionOption) onConfirm;
 
   const BulkDeleteDialog({
     super.key,
     required this.title,
+    required this.itemCount,
     required this.onConfirm,
   });
 
@@ -38,6 +40,11 @@ class BulkDeleteDialog extends HookConsumerWidget {
             title,
             style:
                 const TextStyle(fontSize: 20, fontWeight: FontWeight.w500),
+          ),
+          Text(
+            'Do you want to delete the asset files of $itemCount '
+            '${itemCount == 1 ? 'item' : 'items'}?\n'
+            'This can\'t be undone. JSON files and backups are kept.',
           ),
             Row(
               spacing: 8,

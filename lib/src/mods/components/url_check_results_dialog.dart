@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart'
     show HookConsumerWidget, WidgetRef;
+import 'package:tts_mod_vault/src/state/download/url_status.dart'
+    show UrlCheckOutcome;
 import 'package:tts_mod_vault/src/state/mods/mod_model.dart' show Mod;
 import 'package:tts_mod_vault/src/state/provider.dart'
     show appThemeDataProvider, downloadProvider, selectedModProvider;
@@ -24,20 +26,25 @@ class UrlCheckResultsDialog extends HookConsumerWidget {
     final invalidUrls = useMemoized(
         () => selectedMod.invalidUrls ?? [], [selectedMod.invalidUrls]);
     final isChecking = useState(mod.invalidUrls == null);
+    final hasNoAnswer = useState(false);
     final cancelRequested = useRef(false);
+
+    Future<void> check(Mod mod) async {
+      final navigator = Navigator.of(context);
+      final outcome =
+          await ref.read(downloadProvider.notifier).checkModUrlsLive(mod);
+      if (!context.mounted) return;
+      if (cancelRequested.value || outcome == UrlCheckOutcome.cancelled) {
+        navigator.pop();
+      } else {
+        hasNoAnswer.value = outcome == UrlCheckOutcome.noAnswer;
+        isChecking.value = false;
+      }
+    }
 
     useEffect(() {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mod.invalidUrls == null) {
-          final navigator = Navigator.of(context);
-          ref.read(downloadProvider.notifier).checkModUrlsLive(mod).then((_) {
-            if (cancelRequested.value) {
-              navigator.pop();
-            } else {
-              isChecking.value = false;
-            }
-          });
-        }
+        if (mod.invalidUrls == null) check(mod);
       });
 
       return null;
@@ -73,9 +80,11 @@ class UrlCheckResultsDialog extends HookConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    invalidUrls.isNotEmpty
-                        ? 'Invalid URLs: ${invalidUrls.length}'
-                        : 'All URLs are valid',
+                    hasNoAnswer.value
+                        ? 'The URLs could not be checked, because no server answered. Check your internet connection.'
+                        : invalidUrls.isNotEmpty
+                            ? 'Invalid URLs: ${invalidUrls.length}'
+                            : 'All URLs are valid',
                     style: TextStyle(
                       color: invalidUrls.isNotEmpty
                           ? Colors.red
@@ -115,17 +124,7 @@ class UrlCheckResultsDialog extends HookConsumerWidget {
               onPressed: () {
                 cancelRequested.value = false;
                 isChecking.value = true;
-                final navigator = Navigator.of(context);
-                ref
-                    .read(downloadProvider.notifier)
-                    .checkModUrlsLive(selectedMod)
-                    .then((_) {
-                  if (cancelRequested.value) {
-                    navigator.pop();
-                  } else {
-                    isChecking.value = false;
-                  }
-                });
+                check(selectedMod);
               },
               icon: const Icon(Icons.refresh),
             ),

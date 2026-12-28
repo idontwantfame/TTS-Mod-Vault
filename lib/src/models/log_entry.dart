@@ -9,6 +9,9 @@ enum LogLevel {
   debug,
 }
 
+final _lineBreak = RegExp(r'\r\n|\r|\n');
+final _controlCharacter = RegExp(r'[\x00-\x08\x0B-\x1F\x7F]');
+
 class LogEntry {
   final String message;
   final LogLevel level;
@@ -57,8 +60,20 @@ class LogEntry {
     }
   }
 
-  /// Full log line including level prefix, suitable for copy/export
+  /// Like [fullLogLine], but with the date
+  String get fileLogLine {
+    final date = DateFormat('yyyy-MM-dd').format(timestamp);
+    return '$date $fullLogLine';
+  }
+
+  /// Full log line including level prefix, suitable for copy/export.
+  ///
+  /// Further lines are indented, so that a file name with a line break can't
+  /// look like another entry.
   String get fullLogLine {
-    return '[$formattedTimestamp] [$levelLabel] $message';
+    final text = message
+        .replaceAll(_lineBreak, '\n    ')
+        .replaceAll(_controlCharacter, ' ');
+    return '[$formattedTimestamp] [$levelLabel] $text';
   }
 }

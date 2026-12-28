@@ -1,9 +1,5 @@
 import 'dart:isolate' show SendPort;
 
-import 'package:tts_mod_vault/src/state/enums/asset_type_enum.dart'
-    show AssetTypeEnum;
-import 'package:tts_mod_vault/src/state/mods/mod_model.dart' show Mod;
-
 enum BackupStatusEnum {
   idle,
   awaitingBackupFolder,
@@ -49,33 +45,74 @@ class BackupProgressMessage extends BackupMessage {
 }
 
 class BackupCompleteMessage extends BackupMessage {
-  final bool success;
+  final BackupResult result;
+
+  BackupCompleteMessage(this.result);
+}
+
+enum BackupOutcome {
+  created,
+
+  /// The user didn't choose a folder.
+  cancelled,
+
+  /// The existing backup has assets that a new one would lack, so it was kept.
+  keptExisting,
+
+  failed,
+}
+
+class BackupResult {
+  final BackupOutcome outcome;
   final String message;
 
-  BackupCompleteMessage(this.success, this.message);
+  /// Paths of the asset files that the finished archive is known to contain.
+  final Set<String> backedUpPaths;
+
+  /// Files that were left out because they could not be read, with the reason.
+  final Map<String, String> unreadable;
+
+  const BackupResult(
+    this.outcome, {
+    this.message = '',
+    this.backedUpPaths = const {},
+    this.unreadable = const {},
+  });
+
+  bool get isCreated => outcome == BackupOutcome.created;
+
+  BackupResult withMessage(String message) => BackupResult(
+        outcome,
+        message: message,
+        backedUpPaths: backedUpPaths,
+        unreadable: unreadable,
+      );
 }
 
 // Data to send to isolate
 class BackupIsolateData {
-  final List<String> filePaths;
+  final String jsonFilePath;
+  final String? imageFilePath;
+  final List<String> assetFilePaths;
   final String targetBackupFilePath;
-  final String modsParentPath;
-  final String savesParentPath;
+  final String modsPath;
   final String savesPath;
+
+  /// Whether to replace an existing backup that has assets the new one lacks.
+  final bool replaceFullerBackup;
   final SendPort sendPort;
 
   BackupIsolateData({
-    required this.filePaths,
+    required this.jsonFilePath,
+    required this.imageFilePath,
+    required this.assetFilePaths,
     required this.targetBackupFilePath,
-    required this.modsParentPath,
-    required this.savesParentPath,
+    required this.modsPath,
     required this.savesPath,
+    required this.replaceFullerBackup,
     required this.sendPort,
   });
-}
 
-class FilepathsIsolateData {
-  final Mod mod;
-  final Map<AssetTypeEnum, String> directories;
-  FilepathsIsolateData(this.mod, this.directories);
+  /// The archive is written here and only renamed once it is complete.
+  String get partFilePath => '$targetBackupFilePath.part';
 }

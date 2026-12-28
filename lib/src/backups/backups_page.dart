@@ -6,10 +6,17 @@ import 'package:tts_mod_vault/src/backups/components/backups_view.dart'
 import 'package:tts_mod_vault/src/backups/components/components.dart'
     show BackupSortButton, BackupFilterButton;
 import 'package:tts_mod_vault/src/mods/components/components.dart'
-    show BulkActionsProgressBar, Search;
+    show BulkActionsProgressBar, RenameOldBackupsDialog, Search;
+import 'package:tts_mod_vault/src/mods/components/toolbar_action_button.dart'
+    show ToolbarActionButton;
 import 'package:tts_mod_vault/src/state/provider.dart'
-    show appThemeDataProvider, backupsSearchQueryProvider, filteredBackupsProvider;
-import 'package:tts_mod_vault/src/ui/ui.dart' show AppTooltip;
+    show
+        actionInProgressProvider,
+        appThemeDataProvider,
+        backupsSearchQueryProvider,
+        filteredBackupsProvider;
+import 'package:tts_mod_vault/src/ui/ui.dart'
+    show AppTooltip, AppTooltipTier, TooltipStrings;
 
 class BackupsPage extends ConsumerWidget {
   const BackupsPage({super.key});
@@ -38,6 +45,16 @@ class BackupsPage extends ConsumerWidget {
               AppTooltip(
                 message: 'Filter backups',
                 child: BackupFilterButton(),
+              ),
+              ToolbarActionButton(
+                icon: Icons.drive_file_rename_outline,
+                tooltip: TooltipStrings.toolbarRenameOldBackups,
+                tier: AppTooltipTier.complex,
+                disabled: ref.watch(actionInProgressProvider),
+                onPressed: () => showDialog(
+                  context: context,
+                  builder: (_) => const RenameOldBackupsDialog(),
+                ),
               ),
               if (total > 0)
                 Text(

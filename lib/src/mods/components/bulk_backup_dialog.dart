@@ -137,6 +137,17 @@ class BulkBackupDialog extends HookConsumerWidget {
                 ),
               ],
             ),
+            if (ref.watch(settingsProvider).ignoreAudioAssets)
+              const Row(
+                spacing: 8,
+                children: [
+                  Icon(Icons.volume_off),
+                  Expanded(
+                    child: Text('Audio assets are excluded in Settings, so they '
+                        'will not be in the backups'),
+                  ),
+                ],
+              ),
             if (backupsDir.isEmpty && showBackupState)
               Row(
                 children: [

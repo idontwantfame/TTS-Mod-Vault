@@ -204,6 +204,17 @@ class SingleModBackupDialog extends HookConsumerWidget {
                 ),
               ],
             ),
+            if (mod.isAudioExcluded)
+              const Row(
+                spacing: 8,
+                children: [
+                  Icon(Icons.volume_off),
+                  Expanded(
+                    child: Text('Audio assets of this item are excluded, so they '
+                        'will not be in the backup'),
+                  ),
+                ],
+              ),
             // Warning about backup folder
             if (showWarning)
               Row(
@@ -272,22 +283,6 @@ class SingleModBackupDialog extends HookConsumerWidget {
           onPressed: effectiveFolder == null || effectiveFolder.isEmpty
               ? null
               : () {
-                  // Remember this folder for next time if it's a newly
-                  // selected directory (not just re-using an existing backup)
-                  final isSelectingNewFolder =
-                      !hasExistingBackup ||
-                      locationChoice.value ==
-                          BackupLocationChoice.selectNew;
-                  if (isSelectingNewFolder &&
-                      selectedFolder.value.isNotEmpty &&
-                      selectedFolder.value != backupsDir) {
-                    final dirNotifier =
-                        ref.read(directoriesProvider.notifier);
-                    dirNotifier.updateBackupsDirectory(
-                        selectedFolder.value);
-                    dirNotifier.saveDirectories();
-                  }
-
                   onConfirm.call(
                     effectiveFolder,
                     downloadMissingFirst.value,

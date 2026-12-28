@@ -7,6 +7,12 @@ class ExistingBackup {
   final int fileSize; // in bytes
   final String? matchingModFilepath;
 
+  /// The ID of the item in the backup. Null if it isn't known.
+  final String? itemId;
+
+  /// Whether the file is an archive that backups can be restored from.
+  final bool isReadable;
+
   const ExistingBackup({
     required this.filename,
     required this.filepath,
@@ -15,6 +21,8 @@ class ExistingBackup {
     required this.totalAssetCount,
     required this.fileSize,
     this.matchingModFilepath,
+    this.itemId,
+    this.isReadable = true,
   });
 
   /// File size formatted in megabytes (e.g. "12.3 MB").
@@ -28,6 +36,8 @@ class ExistingBackup {
     int? totalAssetCount,
     int? fileSize,
     String? matchingModFilepath,
+    String? itemId,
+    bool? isReadable,
   }) {
     return ExistingBackup(
       filename: filename ?? this.filename,
@@ -38,6 +48,8 @@ class ExistingBackup {
       totalAssetCount: totalAssetCount ?? this.totalAssetCount,
       fileSize: fileSize ?? this.fileSize,
       matchingModFilepath: matchingModFilepath ?? this.matchingModFilepath,
+      itemId: itemId ?? this.itemId,
+      isReadable: isReadable ?? this.isReadable,
     );
   }
 }

@@ -7,16 +7,17 @@ import 'package:flutter_hooks/flutter_hooks.dart'
         useState,
         useTextEditingController;
 import 'package:hooks_riverpod/hooks_riverpod.dart'
-    show ConsumerWidget, HookConsumerWidget, WidgetRef;
+    show HookConsumerWidget, WidgetRef;
+import 'package:tts_mod_vault/src/mods/components/audio_assets_button.dart'
+    show AudioAssetsButton;
 import 'package:tts_mod_vault/src/mods/components/components.dart'
     show
-        SelectedModActionButtons,
         AssetsUrl,
+        BackupProgressBar,
         DownloadProgressBar,
         HelpTooltip,
-        BackupProgressBar,
-        MultiSelectView;
-import 'package:tts_mod_vault/src/ui/ui.dart' show AppTooltip;
+        MultiSelectView,
+        SelectedModActionButtons;
 import 'package:tts_mod_vault/src/state/asset/models/asset_model.dart'
     show Asset;
 import 'package:tts_mod_vault/src/state/backup/backup_state.dart'
@@ -24,7 +25,7 @@ import 'package:tts_mod_vault/src/state/backup/backup_state.dart'
 import 'package:tts_mod_vault/src/state/enums/asset_type_enum.dart'
     show AssetTypeEnum;
 import 'package:tts_mod_vault/src/state/mods/mod_model.dart'
-    show AudioAssetVisibility, Mod, ModTypeEnum;
+    show Mod, ModTypeEnum;
 import 'package:tts_mod_vault/src/state/provider.dart'
     show
         actionInProgressProvider,
@@ -34,9 +35,8 @@ import 'package:tts_mod_vault/src/state/provider.dart'
         modsProvider,
         multiModsProvider,
         selectedModProvider,
-        selectedModTypeProvider,
-        settingsProvider,
-        storageProvider;
+        selectedModTypeProvider;
+import 'package:tts_mod_vault/src/ui/ui.dart' show AppTooltip;
 
 enum ExistingAssetsFilter {
   all('All'),
@@ -198,7 +198,7 @@ class _SelectedModViewComponent extends HookConsumerWidget {
       searchQuery.value = '';
       searchController.clear();
       return null;
-    }, [selectedMod.jsonFileName]);
+    }, [selectedMod.jsonFilePath]);
 
     final title = useMemoized(() {
       return switch (selectedMod.modType) {
@@ -257,57 +257,58 @@ class _SelectedModViewComponent extends HookConsumerWidget {
             runSpacing: 4,
             children: [
               AppTooltip(
-                message: 'Filter assets by download status',
-                child: MenuAnchor(
-                style: MenuStyle(
-                  backgroundColor: WidgetStateProperty.all(t.surface),
-                ),
-                builder: (context, controller, child) {
-                  return ElevatedButton.icon(
-                    onPressed: () {
-                      if (controller.isOpen) {
-                        controller.close();
-                      } else {
-                        controller.open();
-                      }
-                    },
-                    style: ButtonStyle(
+                  message: 'Filter assets by download status',
+                  child: MenuAnchor(
+                    style: MenuStyle(
                       backgroundColor: WidgetStateProperty.all(t.surface),
-                      foregroundColor: WidgetStateProperty.all(t.textPrimary),
                     ),
-                    icon: Icon(Icons.arrow_drop_down, size: 26),
-                    label: Text(downloadFilter.value.label),
-                  );
-                },
-                menuChildren: [
-                  ...ExistingAssetsFilter.values.map((filter) {
-                    final isSelected = downloadFilter.value == filter;
-                    return MenuItemButton(
-                      closeOnActivate: true,
-                      style: MenuItemButton.styleFrom(
-                        backgroundColor: t.surface,
-                        foregroundColor: t.textPrimary,
-                        iconColor: t.textSecondary,
-                      ),
-                      child: Row(
-                        spacing: 8,
-                        children: [
-                          Icon(isSelected ? Icons.check : null),
-                          Expanded(
-                            child: Text(
-                              filter.label,
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                    builder: (context, controller, child) {
+                      return ElevatedButton.icon(
+                        onPressed: () {
+                          if (controller.isOpen) {
+                            controller.close();
+                          } else {
+                            controller.open();
+                          }
+                        },
+                        style: ButtonStyle(
+                          backgroundColor: WidgetStateProperty.all(t.surface),
+                          foregroundColor:
+                              WidgetStateProperty.all(t.textPrimary),
+                        ),
+                        icon: Icon(Icons.arrow_drop_down, size: 26),
+                        label: Text(downloadFilter.value.label),
+                      );
+                    },
+                    menuChildren: [
+                      ...ExistingAssetsFilter.values.map((filter) {
+                        final isSelected = downloadFilter.value == filter;
+                        return MenuItemButton(
+                          closeOnActivate: true,
+                          style: MenuItemButton.styleFrom(
+                            backgroundColor: t.surface,
+                            foregroundColor: t.textPrimary,
+                            iconColor: t.textSecondary,
                           ),
-                        ],
-                      ),
-                      onPressed: () => downloadFilter.value = filter,
-                    );
-                  }),
-                ],
-              )),
+                          child: Row(
+                            spacing: 8,
+                            children: [
+                              Icon(isSelected ? Icons.check : null),
+                              Expanded(
+                                child: Text(
+                                  filter.label,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                          onPressed: () => downloadFilter.value = filter,
+                        );
+                      }),
+                    ],
+                  )),
               if (selectedMod.hasAudioAssets) ...[
-                _AudioAssetsButton(selectedMod: selectedMod),
+                AudioAssetsButton(selectedMod: selectedMod),
               ],
               isSearchActive.value
                   ? SizedBox(
@@ -365,26 +366,25 @@ class _SelectedModViewComponent extends HookConsumerWidget {
                   : AppTooltip(
                       message: 'Search assets by URL',
                       child: SizedBox(
-                      height: 32,
-                      width: 32,
-                      child: ElevatedButton(
-                        onPressed: () {
-                          isSearchActive.value = true;
-                          searchFocusNode.requestFocus();
-                        },
-                        style: ButtonStyle(
-                          backgroundColor:
-                              WidgetStateProperty.all(t.surface),
-                          foregroundColor:
-                              WidgetStateProperty.all(t.textPrimary),
-                          padding: WidgetStateProperty.all(EdgeInsets.zero),
-                          shape: WidgetStateProperty.all(
-                            CircleBorder(),
+                        height: 32,
+                        width: 32,
+                        child: ElevatedButton(
+                          onPressed: () {
+                            isSearchActive.value = true;
+                            searchFocusNode.requestFocus();
+                          },
+                          style: ButtonStyle(
+                            backgroundColor: WidgetStateProperty.all(t.surface),
+                            foregroundColor:
+                                WidgetStateProperty.all(t.textPrimary),
+                            padding: WidgetStateProperty.all(EdgeInsets.zero),
+                            shape: WidgetStateProperty.all(
+                              CircleBorder(),
+                            ),
                           ),
+                          child: Icon(Icons.search, size: 20),
                         ),
-                        child: Icon(Icons.search, size: 20),
-                      ),
-                    )),
+                      )),
               if (selectedMod.invalidUrls != null &&
                   selectedMod.invalidUrls!.isNotEmpty)
                 FilterChip(
@@ -422,7 +422,7 @@ class _SelectedModViewComponent extends HookConsumerWidget {
         ),
         Expanded(
           child: ListView.builder(
-            key: ValueKey(selectedMod.jsonFileName),
+            key: ValueKey(selectedMod.jsonFilePath),
             itemCount: listItems.length,
             itemBuilder: (context, index) {
               final item = listItems[index];
@@ -554,229 +554,6 @@ class _SelectedModViewComponent extends HookConsumerWidget {
   }
 }
 
-class _AudioAssetsButton extends ConsumerWidget {
-  final Mod selectedMod;
-
-  const _AudioAssetsButton({required this.selectedMod});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final ignoreAudioAssets = ref.watch(settingsProvider).ignoreAudioAssets;
-    final actionInProgress = ref.watch(actionInProgressProvider);
-    final t = ref.watch(appThemeDataProvider);
-
-    return AppTooltip(
-      message: switch (selectedMod.audioVisibility) {
-        AudioAssetVisibility.useGlobalSetting =>
-          'Using global setting (${ignoreAudioAssets ? "hidden" : "shown"})',
-        AudioAssetVisibility.alwaysShow => 'Override: Show audio assets',
-        AudioAssetVisibility.alwaysHide => 'Override: Hide audio assets',
-      },
-      child: MenuAnchor(
-        style: MenuStyle(
-          backgroundColor: WidgetStateProperty.all(t.surface),
-        ),
-        builder: (context, controller, child) {
-          final hasOverride = selectedMod.audioVisibility !=
-              AudioAssetVisibility.useGlobalSetting;
-
-          final showingAudio = switch (selectedMod.audioVisibility) {
-            AudioAssetVisibility.alwaysShow => true,
-            AudioAssetVisibility.alwaysHide => false,
-            AudioAssetVisibility.useGlobalSetting => !ignoreAudioAssets,
-          };
-
-          return IconButton(
-            onPressed: actionInProgress
-                ? null
-                : () {
-                    if (controller.isOpen) {
-                      controller.close();
-                    } else {
-                      controller.open();
-                    }
-                  },
-            style: ButtonStyle(
-              backgroundColor: WidgetStateProperty.all(
-                hasOverride ? t.accent : t.surfaceElevated,
-              ),
-              foregroundColor: WidgetStateProperty.all(
-                hasOverride ? t.surface : t.textPrimary,
-              ),
-            ),
-            padding: EdgeInsets.zero, // removes default padding
-            constraints: const BoxConstraints(
-              minWidth: 32,
-              minHeight: 32,
-            ),
-            icon: Icon(
-              showingAudio ? Icons.volume_up : Icons.volume_off,
-            ),
-          );
-        },
-        menuChildren: [
-          MenuItemButton(
-            closeOnActivate: true,
-            style: MenuItemButton.styleFrom(
-              backgroundColor: t.surface,
-              foregroundColor: t.textPrimary,
-            ),
-            child: Row(
-              spacing: 8,
-              children: [
-                Icon(
-                  selectedMod.audioVisibility ==
-                          AudioAssetVisibility.useGlobalSetting
-                      ? Icons.check
-                      : null,
-                  color: t.textPrimary,
-                ),
-                Icon(Icons.settings, color: t.textPrimary),
-                Text('Use global setting'),
-              ],
-            ),
-            onPressed: () async {
-              if (selectedMod.audioVisibility !=
-                  AudioAssetVisibility.useGlobalSetting) {
-                final updatedMod = Mod(
-                  modType: selectedMod.modType,
-                  jsonFilePath: selectedMod.jsonFilePath,
-                  jsonFileName: selectedMod.jsonFileName,
-                  parentFolderName: selectedMod.parentFolderName,
-                  saveName: selectedMod.saveName,
-                  createdAtTimestamp: selectedMod.createdAtTimestamp,
-                  lastModifiedTimestamp: selectedMod.lastModifiedTimestamp,
-                  dateTimeStamp: selectedMod.dateTimeStamp,
-                  imageFilePath: selectedMod.imageFilePath,
-                  backup: selectedMod.backup,
-                  backupStatus: selectedMod.backupStatus,
-                  assetLists: selectedMod.assetLists,
-                  assetCount: selectedMod.assetCount,
-                  existingAssetCount: selectedMod.existingAssetCount,
-                  hasAudioAssets: selectedMod.hasAudioAssets,
-                  // -----------------------------------------
-                  audioVisibility: AudioAssetVisibility.useGlobalSetting,
-                );
-
-                await ref.read(storageProvider).setModAudioPreference(
-                      selectedMod.jsonFileName,
-                      AudioAssetVisibility.useGlobalSetting,
-                    );
-                await ref
-                    .read(modsProvider.notifier)
-                    .reprocessModAssets(updatedMod);
-              }
-            },
-          ),
-          MenuItemButton(
-            closeOnActivate: true,
-            style: MenuItemButton.styleFrom(
-              backgroundColor: t.surface,
-              foregroundColor: t.textPrimary,
-            ),
-            child: Row(
-              spacing: 8,
-              children: [
-                Icon(
-                  selectedMod.audioVisibility == AudioAssetVisibility.alwaysShow
-                      ? Icons.check
-                      : null,
-                  color: t.textPrimary,
-                ),
-                Icon(Icons.volume_up, color: t.textPrimary),
-                Text('Show audio'),
-              ],
-            ),
-            onPressed: () async {
-              if (selectedMod.audioVisibility !=
-                  AudioAssetVisibility.alwaysShow) {
-                final updatedMod = Mod(
-                  modType: selectedMod.modType,
-                  jsonFilePath: selectedMod.jsonFilePath,
-                  jsonFileName: selectedMod.jsonFileName,
-                  parentFolderName: selectedMod.parentFolderName,
-                  saveName: selectedMod.saveName,
-                  createdAtTimestamp: selectedMod.createdAtTimestamp,
-                  lastModifiedTimestamp: selectedMod.lastModifiedTimestamp,
-                  dateTimeStamp: selectedMod.dateTimeStamp,
-                  imageFilePath: selectedMod.imageFilePath,
-                  backup: selectedMod.backup,
-                  backupStatus: selectedMod.backupStatus,
-                  assetLists: selectedMod.assetLists,
-                  assetCount: selectedMod.assetCount,
-                  existingAssetCount: selectedMod.existingAssetCount,
-                  hasAudioAssets: selectedMod.hasAudioAssets,
-                  // -----------------------------------------
-                  audioVisibility: AudioAssetVisibility.alwaysShow,
-                );
-                await ref.read(storageProvider).setModAudioPreference(
-                      selectedMod.jsonFileName,
-                      AudioAssetVisibility.alwaysShow,
-                    );
-                await ref
-                    .read(modsProvider.notifier)
-                    .reprocessModAssets(updatedMod);
-              }
-            },
-          ),
-          MenuItemButton(
-            closeOnActivate: true,
-            style: MenuItemButton.styleFrom(
-              backgroundColor: t.surface,
-              foregroundColor: t.textPrimary,
-            ),
-            child: Row(
-              spacing: 8,
-              children: [
-                Icon(
-                  selectedMod.audioVisibility == AudioAssetVisibility.alwaysHide
-                      ? Icons.check
-                      : null,
-                  color: t.textPrimary,
-                ),
-                Icon(Icons.volume_off, color: t.textPrimary),
-                Text('Hide audio'),
-              ],
-            ),
-            onPressed: () async {
-              if (selectedMod.audioVisibility !=
-                  AudioAssetVisibility.alwaysHide) {
-                final updatedMod = Mod(
-                  modType: selectedMod.modType,
-                  jsonFilePath: selectedMod.jsonFilePath,
-                  jsonFileName: selectedMod.jsonFileName,
-                  parentFolderName: selectedMod.parentFolderName,
-                  saveName: selectedMod.saveName,
-                  createdAtTimestamp: selectedMod.createdAtTimestamp,
-                  lastModifiedTimestamp: selectedMod.lastModifiedTimestamp,
-                  dateTimeStamp: selectedMod.dateTimeStamp,
-                  imageFilePath: selectedMod.imageFilePath,
-                  backup: selectedMod.backup,
-                  backupStatus: selectedMod.backupStatus,
-                  assetLists: selectedMod.assetLists,
-                  assetCount: selectedMod.assetCount,
-                  existingAssetCount: selectedMod.existingAssetCount,
-                  hasAudioAssets: selectedMod.hasAudioAssets,
-                  // -----------------------------------------
-                  audioVisibility: AudioAssetVisibility.alwaysHide,
-                );
-
-                await ref.read(storageProvider).setModAudioPreference(
-                      selectedMod.jsonFileName,
-                      AudioAssetVisibility.alwaysHide,
-                    );
-                await ref
-                    .read(modsProvider.notifier)
-                    .reprocessModAssets(updatedMod);
-              }
-            },
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 /* class _OpenImagesViewerButton extends StatelessWidget {
   const _OpenImagesViewerButton();
 
@@ -824,21 +601,19 @@ class _MissingFilesButton extends StatelessWidget {
                 .nonNulls
                 .toList();
 
+            // [ref] can't be used when another tab was opened meanwhile
+            final modsNotifier = ref.read(modsProvider.notifier);
             final downloaded =
                 await ref.read(downloadProvider.notifier).downloadFiles(
                       modAssetListUrls: urls,
                       type: assetType,
-                      downloadingAllFiles: false,
                     );
 
-            await ref
-                .read(modsProvider.notifier)
-                .updateSelectedMod(selectedMod);
+            await modsNotifier.updateSelectedMod(selectedMod);
 
             if (downloaded.isNotEmpty) {
-              await ref.read(modsProvider.notifier).refreshModsWithSharedAssets(
-                  downloaded.toSet(),
-                  excludeJsonFileName: selectedMod.jsonFileName);
+              await modsNotifier.refreshModsWithSharedAssets(downloaded.toSet(),
+                  excludeJsonFilePath: selectedMod.jsonFilePath);
             }
           },
           child: Icon(Icons.download, size: 20),

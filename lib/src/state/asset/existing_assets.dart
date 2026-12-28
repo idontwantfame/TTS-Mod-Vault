@@ -1,7 +1,7 @@
 import 'dart:io' show Directory, File;
 import 'dart:isolate' show Isolate;
 
-import 'package:flutter/material.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show compute, debugPrint;
 import 'package:hooks_riverpod/hooks_riverpod.dart' show Ref, StateNotifier;
 import 'package:path/path.dart' as path;
 import 'package:tts_mod_vault/src/state/asset/existing_assets_state.dart'
@@ -26,28 +26,22 @@ class ExistingAssetsNotifier extends StateNotifier<ExistingAssetsListsState> {
         type: ref.read(directoriesProvider.notifier).getDirectoryByType(type)
     };
 
-    final futures = AssetTypeEnum.values.map((type) async {
-      final directoryPath = directoryPaths[type] ?? '';
+    final scanned = await Future.wait([
+      for (final type in AssetTypeEnum.values)
+        compute(_getDirectoryFileNamesAndPaths, directoryPaths[type]!)
+    ]);
 
-      final assetMap = await Isolate.run(
-        () => _getDirectoryFileNamesAndPaths(directoryPath),
-      );
-
-      return (type, assetMap);
-    });
-
-    final results = await Future.wait(futures);
-
-    final Map<AssetTypeEnum, Map<String, String>> resultMap = {
-      for (final (type, assetMap) in results) type: assetMap
+    final assetMaps = {
+      for (final (index, type) in AssetTypeEnum.values.indexed)
+        type: _withNewerFiles(type, directoryPaths[type]!, scanned[index])
     };
 
     state = ExistingAssetsListsState(
-      assetBundles: resultMap[AssetTypeEnum.assetBundle] ?? {},
-      audio: resultMap[AssetTypeEnum.audio] ?? {},
-      images: resultMap[AssetTypeEnum.image] ?? {},
-      models: resultMap[AssetTypeEnum.model] ?? {},
-      pdf: resultMap[AssetTypeEnum.pdf] ?? {},
+      assetBundles: assetMaps[AssetTypeEnum.assetBundle]!,
+      audio: assetMaps[AssetTypeEnum.audio]!,
+      images: assetMaps[AssetTypeEnum.image]!,
+      models: assetMaps[AssetTypeEnum.model]!,
+      pdf: assetMaps[AssetTypeEnum.pdf]!,
     );
 
     debugPrint('loadExistingAssetsLists - finished at ${DateTime.now()}');
@@ -61,8 +55,24 @@ class ExistingAssetsNotifier extends StateNotifier<ExistingAssetsListsState> {
       () => _getDirectoryFileNamesAndPaths(directoryPath),
     );
 
-    _updateStateByType(type, assetMap);
+    _updateStateByType(type, _withNewerFiles(type, directoryPath, assetMap));
   }
+
+  /// Adds the files that were stored after the scan listed the directory.
+  Map<String, String> _withNewerFiles(
+    AssetTypeEnum type,
+    String directoryPath,
+    Map<String, String> scanned,
+  ) =>
+      {
+        for (final MapEntry(key: name, value: filePath)
+            in _getAssetMapByType(type).entries)
+          if (!scanned.containsKey(name) &&
+              p.isWithin(directoryPath, filePath) &&
+              File(filePath).existsSync())
+            name: filePath,
+        ...scanned,
+      };
 
   void addExistingAsset(AssetTypeEnum type, String filename, String filepath) {
     final currentMap = _getAssetMapByType(type);

@@ -1,7 +1,19 @@
+import 'package:path/path.dart' as p;
 import 'package:tts_mod_vault/src/utils/zip_central_directory_reader.dart'
     show ZipCentralDirectoryReader;
 
-/// Counts asset files in specific zip subdirectories without reading file data.
+/// What the app needs to know about a backup without extracting it.
+class BackupSummary {
+  final int assetCount;
+
+  /// The ID of the item that the backup was made of, see [getBackupEntryName].
+  /// Null if the file has no JSON file of an item.
+  final String? itemId;
+
+  const BackupSummary({required this.assetCount, required this.itemId});
+}
+
+/// Reads the list of files in backups without reading file data.
 class ZipAssetCounter {
   static const List<String> _assetFolderPrefixes = [
     'Mods/Assetbundles/',
@@ -11,30 +23,34 @@ class ZipAssetCounter {
     'Mods/Models/',
   ];
 
-  /// Returns the total count of asset files across all asset folders.
-  /// Returns 0 if the zip cannot be read or has no assets.
-  static Future<int> countAssets(String zipPath) async {
-    try {
-      final fileNames =
-          await ZipCentralDirectoryReader.readFileNames(zipPath);
-      return countAssetsFromFileNames(fileNames);
-    } catch (_) {
-      return 0;
-    }
+  /// Throws when the file at [zipPath] can't be read.
+  static Future<BackupSummary> readSummary(String zipPath) async {
+    final names = (await ZipCentralDirectoryReader.readFileNames(zipPath))
+        .map((name) => name.replaceAll(r'\', '/'))
+        .toList();
+    return BackupSummary(
+      assetCount: names.where(isAsset).length,
+      itemId: _findItemId(names),
+    );
   }
 
-  /// Counts assets from an already-parsed list of filenames.
-  static int countAssetsFromFileNames(List<String> fileNames) {
-    int count = 0;
-    for (final name in fileNames) {
-      if (name.endsWith('/')) continue; // Skip directories
-      for (final prefix in _assetFolderPrefixes) {
-        if (name.startsWith(prefix)) {
-          count++;
-          break; // Don't double-count
-        }
+  /// Whether the entry called [name] is an asset file.
+  static bool isAsset(String name) =>
+      !name.endsWith('/') && _assetFolderPrefixes.any(name.startsWith);
+
+  static String? _findItemId(List<String> names) {
+    for (final name in names) {
+      if (p.posix.extension(name).toLowerCase() != '.json' || isAsset(name)) {
+        continue;
       }
+      final [root, ...path] = p.posix.split(name);
+      if (path.isEmpty) return null;
+
+      // Older versions stored the real names of the folders
+      final isInMods = root == 'Mods' ||
+          (root != 'Saves' && path.first.toLowerCase() == 'workshop');
+      return p.posix.joinAll([isInMods ? 'Mods' : 'Saves', ...path]);
     }
-    return count;
+    return null;
   }
 }

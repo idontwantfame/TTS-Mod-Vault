@@ -2,10 +2,13 @@ import 'dart:convert' show json, jsonDecode;
 
 import 'package:flutter/material.dart' show debugPrint;
 import 'package:hive_ce_flutter/hive_flutter.dart' show Box, Hive;
+import 'package:path/path.dart' as p;
+import 'package:tts_mod_vault/src/state/mods/cached_urls.dart' show CachedUrls;
 import 'package:tts_mod_vault/src/state/mods/mod_model.dart'
     show AudioAssetVisibility;
 import 'package:tts_mod_vault/src/state/settings/settings_state.dart'
     show SettingsState;
+import 'package:tts_mod_vault/src/utils/item_id.dart' show getStableHash;
 
 class Storage {
   bool _initialized = false;
@@ -19,12 +22,15 @@ class Storage {
   static const String appDataBox = 'AppData';
 
   // Keys
-  static const String dateTimeStampSuffix = 'DateTimeStamp';
-  static const String showAudioAssetsSuffix = '_ShowAudioAssets';
+  static const String audioPreferenceSuffix = '_AudioPreference';
+  static const String oldAudioPreferenceSuffix = '_ShowAudioAssets';
+  static const String _urlsField = 'urls';
+  static const String _fileStampField = 'fileStamp';
   static const String modsDirKey = 'ModsDir';
   static const String savesDirKey = 'SavesDir';
   static const String backupsDirKey = 'BackupsDir';
   static const String settingsKey = 'TTSModVaultSettings';
+  static const String oldSettingsKey = 'TTSModVaultSettings_Unreadable';
   static const String appThemeIdKey = 'AppThemeId';
   static const String logPanelHeightKey = 'LogPanelHeight';
   static const String detailPanelExpandedKey = 'DetailPanelExpanded';
@@ -43,6 +49,12 @@ class Storage {
     }
   }
 
+  /// The folder that contains the data of this app, or null if there is none.
+  String? get folder {
+    final path = _appDataBox.path;
+    return path == null ? null : p.dirname(path);
+  }
+
   // SETTINGS
   Future<void> saveSettings(SettingsState state) async {
     final settingsJson = json.encode(state.toJson());
@@ -56,6 +68,12 @@ class Storage {
     if (jsonStr == null) return null;
 
     return jsonDecode(jsonStr);
+  }
+
+  /// Keeps a copy of the stored settings, because not all of them can be read.
+  Future<void> keepUnreadableSettings() async {
+    final settings = _appDataBox.get(settingsKey);
+    if (settings != null) await _appDataBox.put(oldSettingsKey, settings);
   }
 
   Future<void> deleteSettings() async {
@@ -102,183 +120,86 @@ class Storage {
   }
 
   // MOD DATA
-  String? getModDateTimeStamp(String modName) {
-    return _metadataBox.get('$modName$dateTimeStampSuffix');
+  // Items are identified by their ID, because file names are not unique. See
+  // getBackupEntryName.
+  CachedUrls? getModUrls(String itemId) {
+    final entry = _urlsBox.get(getStableHash(itemId));
+    if (entry is! Map) return null;
+
+    final urls = entry[_urlsField];
+    final fileStamp = entry[_fileStampField];
+    if (urls is! Map || fileStamp is! String) return null;
+    return CachedUrls(Map<String, String>.from(urls), fileStamp);
   }
 
-  Future<void> updateModUrls(
-      String jsonFileName, Map<String, String> newUrls) async {
-    await _urlsBox.put(jsonFileName, newUrls);
-  }
-
-  Map<String, String>? getModUrls(String jsonFileName) {
-    final urls = _urlsBox.get(jsonFileName);
-    if (urls == null) return null;
-    return Map<String, String>.from(urls);
-  }
+  Future<void> saveModUrls(Map<String, CachedUrls> urlsByItemId) =>
+      _urlsBox.putAll(urlsByItemId.map((itemId, cached) => MapEntry(
+            getStableHash(itemId),
+            {_fileStampField: cached.fileStamp, _urlsField: cached.urls},
+          )));
 
   // Per-mod audio asset preference
-  AudioAssetVisibility getModAudioPreference(String modName) {
-    final value = _metadataBox.get('$modName$showAudioAssetsSuffix');
-    if (value == null) return AudioAssetVisibility.useGlobalSetting;
-
-    return switch (value) {
-      'alwaysShow' => AudioAssetVisibility.alwaysShow,
-      'alwaysHide' => AudioAssetVisibility.alwaysHide,
-      _ => AudioAssetVisibility.useGlobalSetting,
-    };
-  }
+  AudioAssetVisibility getModAudioPreference(String itemId) =>
+      switch (_metadataBox.get(_getAudioKey(itemId))) {
+        'alwaysShow' => AudioAssetVisibility.alwaysShow,
+        'alwaysHide' => AudioAssetVisibility.alwaysHide,
+        _ => AudioAssetVisibility.useGlobalSetting,
+      };
 
   Future<void> setModAudioPreference(
-    String modName,
+    String itemId,
     AudioAssetVisibility visibility,
-  ) async {
-    if (visibility == AudioAssetVisibility.useGlobalSetting) {
-      // Clear the override - use global setting
-      await _metadataBox.delete('$modName$showAudioAssetsSuffix');
-    } else {
-      // Store the override
-      final value = switch (visibility) {
-        AudioAssetVisibility.alwaysShow => 'alwaysShow',
-        AudioAssetVisibility.alwaysHide => 'alwaysHide',
-        AudioAssetVisibility.useGlobalSetting =>
-          throw StateError('Should have been deleted'),
-      };
-      await _metadataBox.put('$modName$showAudioAssetsSuffix', value);
+  ) =>
+      visibility == AudioAssetVisibility.useGlobalSetting
+          ? _metadataBox.delete(_getAudioKey(itemId))
+          : _metadataBox.put(_getAudioKey(itemId), visibility.name);
+
+  String _getAudioKey(String itemId) =>
+      '${getStableHash(itemId)}$audioPreferenceSuffix';
+
+  /// Older versions stored the preference by file name. It applied to all items
+  /// with that name, so each of them gets it.
+  Future<void> migrateAudioPreferences(
+      Map<String, String> fileNamesByItemId) async {
+    final oldKeys = <String>{};
+    for (final MapEntry(key: itemId, value: fileName)
+        in fileNamesByItemId.entries) {
+      final oldKey = '$fileName$oldAudioPreferenceSuffix';
+      final value = _metadataBox.get(oldKey);
+      if (value == null) continue;
+
+      oldKeys.add(oldKey);
+      await _metadataBox.put(_getAudioKey(itemId), value);
     }
+    await _metadataBox.deleteAll(oldKeys);
   }
 
-  Future<void> deleteMod(String modName) async {
+  Future<void> deleteMod(String itemId) async {
     await Future.wait([
-      _metadataBox.delete('$modName$dateTimeStampSuffix'),
-      _metadataBox.delete('$modName$showAudioAssetsSuffix'),
-      _urlsBox.delete(modName),
+      _metadataBox.delete(_getAudioKey(itemId)),
+      _urlsBox.delete(getStableHash(itemId)),
     ]);
   }
 
-  // Bulk operations for better performance with many mods
-  Future<void> saveAllModUrlsData(
-      Map<String, Map<String, String>> allModData) async {
-    await _urlsBox.putAll(allModData);
-  }
+  /// Clears what can be read from the files again. Preferences stay.
+  Future<void> clearAllModData() => pruneOrphanedModData({});
 
-  Future<void> saveAllModMetadata(Map<String, String> allModMeta) async {
-    await _metadataBox.putAll(allModMeta);
-  }
-
-  Map<String, Map<String, String>?> getModUrlsBulk(List<String> jsonFileNames) {
-    final Map<String, Map<String, String>?> result = {};
-
-    for (final jsonFileName in jsonFileNames) {
-      final urls = _urlsBox.get(jsonFileName);
-      if (urls == null) {
-        result[jsonFileName] = null;
-      } else {
-        result[jsonFileName] = Map<String, String>.from(urls);
-      }
-    }
-
-    return result;
-  }
-
-  /// Get all mod URLs at once (more efficient than individual getModUrls calls)
-  Map<String, Map<String, String>?> getAllModUrls() {
-    final allData = _urlsBox.toMap();
-    final Map<String, Map<String, String>?> result = {};
-
-    for (final entry in allData.entries) {
-      if (entry.value != null) {
-        result[entry.key.toString()] = Map<String, String>.from(entry.value);
-      } else {
-        result[entry.key.toString()] = null;
-      }
-    }
-
-    return result;
-  }
-
-  /// Get all mod date timestamps at once (more efficient than individual getModDateTimeStamp calls)
-  Map<String, String?> getAllModDateTimeStamps() {
-    final allData = _metadataBox.toMap();
-    final Map<String, String?> timestamps = {};
-
-    for (final entry in allData.entries) {
-      if (entry.key.endsWith(dateTimeStampSuffix)) {
-        // Remove the suffix to get the mod name
-        final modName = entry.key.substring(
-          0,
-          entry.key.length - dateTimeStampSuffix.length,
-        );
-        timestamps[modName] = entry.value;
-      }
-    }
-
-    return timestamps;
-  }
-
-  /// Get all mod audio preferences at once (more efficient than individual getModAudioPreference calls)
-  Map<String, AudioAssetVisibility> getAllModAudioPreferences() {
-    final allData = _metadataBox.toMap();
-    final Map<String, AudioAssetVisibility> preferences = {};
-
-    for (final entry in allData.entries) {
-      if (entry.key.endsWith(showAudioAssetsSuffix)) {
-        final modName = entry.key.substring(
-          0,
-          entry.key.length - showAudioAssetsSuffix.length,
-        );
-
-        preferences[modName] = switch (entry.value) {
-          'alwaysShow' => AudioAssetVisibility.alwaysShow,
-          'alwaysHide' => AudioAssetVisibility.alwaysHide,
-          _ => AudioAssetVisibility.useGlobalSetting,
-        };
-      }
-    }
-
-    return preferences;
-  }
-
-  Future<void> clearAllModData() async {
-    await Hive.box<dynamic>(urlsBox).clear();
-    await Hive.box<String>(metadataBox).clear();
+  /// Removes cached data of all items that are not in [validItemIds].
+  /// Preferences stay, because an item can be missing only for now, for example
+  /// when saved objects are hidden.
+  Future<void> pruneOrphanedModData(Set<String> validItemIds) async {
+    final validKeys = validItemIds.map(getStableHash).toSet();
+    await _urlsBox.deleteAll(
+        _urlsBox.keys.where((key) => !validKeys.contains(key)).toList());
+    await _metadataBox.deleteAll(_metadataBox.keys
+        .where((key) =>
+            !'$key'.endsWith(audioPreferenceSuffix) &&
+            !'$key'.endsWith(oldAudioPreferenceSuffix))
+        .toList());
   }
 
   // UI PREFERENCES
   // Returns null if storage isn't initialized yet (safe to call before initializeStorage)
   String? getUiPref(String key) => _initialized ? _appDataBox.get(key) : null;
   Future<void> saveUiPref(String key, String value) => _appDataBox.put(key, value);
-
-  Future<void> pruneOrphanedModData(Set<String> validJsonFileNames) async {
-    // Prune _urlsBox
-    final urlKeysToDelete = <dynamic>[];
-    for (final key in _urlsBox.keys) {
-      if (!validJsonFileNames.contains(key as String)) {
-        urlKeysToDelete.add(key);
-      }
-    }
-    if (urlKeysToDelete.isNotEmpty) {
-      await _urlsBox.deleteAll(urlKeysToDelete);
-    }
-
-    // Prune _metadataBox — extract base jsonFileName from suffixed keys
-    final metaKeysToDelete = <String>[];
-    for (final key in _metadataBox.keys) {
-      final k = key as String;
-      String baseName;
-      if (k.endsWith(dateTimeStampSuffix)) {
-        baseName = k.substring(0, k.length - dateTimeStampSuffix.length);
-      } else if (k.endsWith(showAudioAssetsSuffix)) {
-        baseName = k.substring(0, k.length - showAudioAssetsSuffix.length);
-      } else {
-        baseName = k;
-      }
-      if (!validJsonFileNames.contains(baseName)) {
-        metaKeysToDelete.add(k);
-      }
-    }
-    if (metaKeysToDelete.isNotEmpty) {
-      await _metadataBox.deleteAll(metaKeysToDelete);
-    }
-  }
 }

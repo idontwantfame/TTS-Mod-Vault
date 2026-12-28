@@ -3,7 +3,7 @@ import 'package:flutter_hooks/flutter_hooks.dart' show useMemoized;
 import 'package:hooks_riverpod/hooks_riverpod.dart'
     show HookConsumerWidget, WidgetRef;
 import 'package:tts_mod_vault/src/state/provider.dart'
-    show actionInProgressProvider, appThemeDataProvider, backupSortAndFilterProvider;
+    show isListLockedProvider, appThemeDataProvider, backupSortAndFilterProvider;
 import 'package:tts_mod_vault/src/state/sort_and_filter/backup_sort_and_filter_state.dart'
     show BackupMatchStatusEnum;
 
@@ -12,7 +12,7 @@ class BackupFilterButton extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final actionInProgress = ref.watch(actionInProgressProvider);
+    final isListLocked = ref.watch(isListLockedProvider);
     final backupSortAndFilterState = ref.watch(backupSortAndFilterProvider);
     final backupSortAndFilterNotifier =
         ref.read(backupSortAndFilterProvider.notifier);
@@ -48,7 +48,7 @@ class BackupFilterButton extends HookConsumerWidget {
           return ElevatedButton.icon(
             label: Text(filtersText),
             onPressed: () {
-              if (actionInProgress) return;
+              if (isListLocked) return;
 
               if (controller.isOpen) {
                 controller.close();

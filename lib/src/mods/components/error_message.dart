@@ -8,8 +8,9 @@ import 'package:tts_mod_vault/src/utils.dart'
 
 class ErrorMessage extends ConsumerWidget {
   final Object e;
+  final VoidCallback? onRetry;
 
-  const ErrorMessage({super.key, required this.e});
+  const ErrorMessage({super.key, required this.e, this.onRetry});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -17,8 +18,9 @@ class ErrorMessage extends ConsumerWidget {
       mainAxisAlignment: MainAxisAlignment.center,
       spacing: 20,
       children: [
-        Text(
-          'Something went wrong, please try restarting the application\nError: '
+        SelectableText(
+          'Something went wrong. Make sure that TTS Mod Vault is not running '
+          'twice, then try again or restart the application.\nError: '
           '$e',
           style: TextStyle(
             fontSize: 32,
@@ -30,6 +32,11 @@ class ErrorMessage extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           spacing: 16,
           children: [
+            if (onRetry != null)
+              ElevatedButton(
+                onPressed: onRetry,
+                child: Text('Try again', style: TextStyle(fontSize: 24)),
+              ),
             ElevatedButton(
               onPressed: () async {
                 final result = await openUrl(steamDiscussionUrl);

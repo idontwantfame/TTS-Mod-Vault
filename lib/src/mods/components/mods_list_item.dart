@@ -13,11 +13,13 @@ import 'package:tts_mod_vault/src/state/mods/mod_model.dart'
     show Mod;
 import 'package:tts_mod_vault/src/state/provider.dart'
     show
-        actionInProgressProvider,
+        isListLockedProvider,
         appThemeDataProvider,
         detailPanelExpandedProvider,
         modListDensityProvider,
         ModListDensity,
+        ModListStyle,
+        modListStyleProvider,
         modsProvider,
         multiModsProvider;
 import 'package:tts_mod_vault/src/ui/ui.dart'
@@ -29,13 +31,14 @@ class ModsListItem extends HookConsumerWidget {
 
   const ModsListItem({super.key, required this.mod});
 
-  double _densityPadding(WidgetRef ref) {
+  double _densityPadding(WidgetRef ref, bool isCompact) {
     final density = ref.watch(modListDensityProvider);
-    return switch (density) {
+    final padding = switch (density) {
       ModListDensity.compact => 6.0,
       ModListDensity.defaultDensity => 10.0,
       ModListDensity.comfortable => 14.0,
     };
+    return isCompact ? padding / 2 : padding;
   }
 
   Widget _modBadge(Mod mod) {
@@ -46,7 +49,10 @@ class ModsListItem extends HookConsumerWidget {
       );
     }
     if (mod.backupStatus == ExistingBackupStatusEnum.upToDate) {
-      return const AppBadge(label: '✓ backed up', variant: AppBadgeVariant.ok);
+      return AppBadge(
+        label: mod.isAudioExcluded ? '✓ backed up, no audio' : '✓ backed up',
+        variant: AppBadgeVariant.ok,
+      );
     }
     if (mod.assetCount > 0) {
       return const AppBadge(
@@ -69,6 +75,7 @@ class ModsListItem extends HookConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final t = ref.watch(appThemeDataProvider);
     final multiSelectMods = ref.watch(multiModsProvider);
+    final isCompact = ref.watch(modListStyleProvider) == ModListStyle.compact;
 
     final isSelected = useMemoized(() {
       return multiSelectMods.contains(mod.jsonFilePath);
@@ -76,7 +83,7 @@ class ModsListItem extends HookConsumerWidget {
 
     return Listener(
       onPointerDown: (event) {
-        if (ref.read(actionInProgressProvider)) {
+        if (ref.read(isListLockedProvider)) {
           return;
         }
 
@@ -118,12 +125,14 @@ class ModsListItem extends HookConsumerWidget {
         selected: isSelected,
         padding: EdgeInsets.symmetric(
           horizontal: 10,
-          vertical: _densityPadding(ref),
+          vertical: _densityPadding(ref, isCompact),
         ),
         child: Row(
           children: [
-            ModThumbnail(imagePath: mod.imageFilePath, size: 32),
-            const SizedBox(width: 10),
+            if (!isCompact) ...[
+              ModThumbnail(imagePath: mod.imageFilePath, size: 32),
+              const SizedBox(width: 10),
+            ],
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -138,10 +147,11 @@ class ModsListItem extends HookConsumerWidget {
                     ),
                     overflow: TextOverflow.ellipsis,
                   ),
-                  Text(
-                    '${mod.assetCount} assets · ${_relativeDate(mod.lastModifiedTimestamp)}',
-                    style: TextStyle(color: t.textMuted, fontSize: 11),
-                  ),
+                  if (!isCompact)
+                    Text(
+                      '${mod.assetCount} assets · ${_relativeDate(mod.lastModifiedTimestamp)}',
+                      style: TextStyle(color: t.textMuted, fontSize: 11),
+                    ),
                 ],
               ),
             ),
@@ -150,7 +160,9 @@ class ModsListItem extends HookConsumerWidget {
               message: mod.missingAssetCount > 0
                   ? TooltipStrings.badgeMissing
                   : mod.backupStatus == ExistingBackupStatusEnum.upToDate
-                      ? TooltipStrings.badgeBacked
+                      ? mod.isAudioExcluded
+                          ? TooltipStrings.badgeBackedWithoutAudio
+                          : TooltipStrings.badgeBacked
                       : mod.assetCount > 0
                           ? TooltipStrings.badgeAllAssets
                           : TooltipStrings.badgeNoAssets,

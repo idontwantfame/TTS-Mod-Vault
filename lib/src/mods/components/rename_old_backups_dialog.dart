@@ -1,324 +1,256 @@
-import 'dart:io' show File;
-
 import 'package:flutter/material.dart';
-import 'package:flutter_hooks/flutter_hooks.dart'
-    show useState, useMemoized, useEffect;
+import 'package:flutter_hooks/flutter_hooks.dart' show useMemoized, useState;
 import 'package:hooks_riverpod/hooks_riverpod.dart'
-    show HookConsumerWidget, WidgetRef;
+    show ConsumerWidget, HookConsumerWidget, WidgetRef;
 import 'package:path/path.dart' as p;
-import 'package:tts_mod_vault/src/ui/ui.dart' show AppTooltip;
+import 'package:tts_mod_vault/src/state/action_lock.dart'
+    show ActionInProgressException;
 import 'package:tts_mod_vault/src/state/provider.dart'
-    show appThemeDataProvider, directoriesProvider, existingBackupsProvider, loaderProvider;
+    show
+        appThemeDataProvider,
+        directoriesProvider,
+        existingBackupsProvider,
+        loaderProvider;
 import 'package:tts_mod_vault/src/ui/ui.dart'
-    show AppButton, AppButtonVariant;
+    show AppButton, AppButtonVariant, AppTooltip;
+import 'package:tts_mod_vault/src/utils.dart' show showSnackBar;
 
+/// Gives backups from version 1.0 and 1.1 their current names, so that they are
+/// recognised as backups of their mods.
 class RenameOldBackupsDialog extends HookConsumerWidget {
   const RenameOldBackupsDialog({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final backupsDir = ref.watch(directoriesProvider).backupsDir;
-    final existingBackups = ref.watch(existingBackupsProvider);
-    final t = ref.watch(appThemeDataProvider);
-
-    final selectedIndices = useState<Set<int>>({});
-    final renamingInProgress = useState(false);
-
-    // Calculate which files need fixing and what they should be renamed to
-    final renamingData = useMemoized(() {
-      final data = <RenameData>[];
-
-      for (int i = 0; i < existingBackups.backups.length; i++) {
-        final original = existingBackups.backups[i].filename;
-        final fixed = fixFilename(original);
-
-        if (original != fixed) {
-          data.add(RenameData(
-            index: i,
-            original: original,
-            originalFilePath: existingBackups.backups[i].filepath,
-            fixed: fixed,
-          ));
-        }
-      }
-
-      return data;
-    }, [existingBackups.backups]);
-
-    // Initialize selected items when data loads
-    useEffect(() {
-      if (renamingData.isNotEmpty && selectedIndices.value.isEmpty) {
-        selectedIndices.value = Set.from(renamingData.map((d) => d.index));
-      }
-      return null;
-    }, [renamingData]);
+    final backups = ref.watch(existingBackupsProvider).backups;
+    final newNamesByPath = useMemoized(
+        () => ref.read(existingBackupsProvider.notifier).findOldBackups(),
+        [backups]);
+    final deselected = useState<Set<String>>(const {});
+    final isRenaming = useState(false);
+    final selected = {
+      for (final MapEntry(key: path, value: name) in newNamesByPath.entries)
+        if (!deselected.value.contains(path)) path: name,
+    };
 
     return Dialog(
-        backgroundColor: Theme.of(context).colorScheme.surface,
-        child: SizedBox(
-          width: 1280 * 0.95,
-          height: 720 * 0.95,
-          child: Padding(
-            padding: const EdgeInsets.all(8.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 8,
-              children: [
-                Row(
-                  spacing: 4,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                        'Rename mod backups created by TTS Mod Vault versions 1.0.0 - 1.1.0 to match backup naming format in 1.2.0 to work with Backup State feature'),
-                    AppTooltip(
-                      message:
-                          'TTS Mod Vault versions 1.0.0 - 1.1.0 used a mod backup name format that did not fully match the one used by TTS Mod Backup.\n\n'
-                          'In version 1.2.0 the Backup State feature has been added and made to work with mod backups created by TTS Mod Backup.\n'
-                          'This tool can rename mod backups made with TTS Mod Vault 1.0.0 - 1.1.0 to use the new mod backup name format and therefore work with the new Backup State feature.\n\n'
-                          'Note that this applies only to backups of mods and no other types (saves & saved objects)!\n'
-                          'If you find any issue where the new format does not match what TTS Mod Backup would have created, please let me know (Help -> Help & Feedback).\n'
-                          'Apologies for any inconvenience this may have caused, and thank you for your understanding.',
-                      child: Icon(
-                        Icons.info_outline,
-                        size: 30,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      child: SizedBox(
+        width: 1280 * 0.95,
+        height: 720 * 0.95,
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Column(
+            spacing: 8,
+            children: [
+              const _Explanation(),
+              Expanded(
+                child: newNamesByPath.isEmpty
+                    ? const _NothingToRename()
+                    : _BackupNames(
+                        newNamesByPath: newNamesByPath,
+                        selectedPaths: selected.keys.toSet(),
+                        onChanged: (path, isSelected) => deselected.value =
+                            isSelected
+                                ? deselected.value.difference({path})
+                                : {...deselected.value, path},
                       ),
-                    ),
-                  ],
-                ),
-                Expanded(
-                  child: Column(
-                    spacing: 8,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        children: [
-                          Text(
-                            'Current Name',
-                            style: TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                          Text(
-                            'Fixed Name',
-                            style: TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                        ],
-                      ),
-                      Expanded(
-                        child: renamingData.isEmpty
-                            ? Center(
-                                child: Text(
-                                  backupsDir.isEmpty
-                                      ? "Set your backups folder in Settings first!"
-                                      : 'All files are correctly named!',
-                                  style: Theme.of(context).textTheme.bodyLarge,
-                                ),
-                              )
-                            : ListView.builder(
-                                itemCount: renamingData.length,
-                                itemBuilder: (context, index) {
-                                  final data = renamingData[index];
-                                  final isSelected = selectedIndices.value
-                                      .contains(data.index);
-
-                                  return Container(
-                                    padding:
-                                        const EdgeInsets.symmetric(vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: t.surfaceElevated,
-                                      border: Border(
-                                        bottom: BorderSide(
-                                          color: t.border,
-                                          width: 1,
-                                        ),
-                                      ),
-                                    ),
-                                    child: Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.spaceBetween,
-                                      spacing: 4,
-                                      children: [
-                                        SizedBox.shrink(),
-                                        Expanded(
-                                          child: AppTooltip(
-                                            message: data.fixed,
-                                            child: Text(
-                                              data.original,
-                                              style: TextStyle(
-                                                  fontWeight: FontWeight.w500,
-                                                  overflow:
-                                                      TextOverflow.ellipsis),
-                                            ),
-                                          ),
-                                        ),
-                                        Expanded(
-                                          child: AppTooltip(
-                                            message: data.fixed,
-                                            child: Text(
-                                              data.fixed,
-                                              style: TextStyle(
-                                                  fontWeight: FontWeight.w500,
-                                                  overflow:
-                                                      TextOverflow.ellipsis),
-                                            ),
-                                          ),
-                                        ),
-                                        Padding(
-                                          padding:
-                                              const EdgeInsets.only(right: 8),
-                                          child: Checkbox(
-                                            value: isSelected,
-                                            checkColor: t.surface,
-                                            activeColor: t.accent,
-                                            onChanged: (value) {
-                                              final newSet = Set<int>.from(
-                                                  selectedIndices.value);
-                                              if (value == true) {
-                                                newSet.add(data.index);
-                                              } else {
-                                                newSet.remove(data.index);
-                                              }
-                                              selectedIndices.value = newSet;
-                                            },
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                },
-                              ),
-                      ),
-                    ],
+              ),
+              Row(
+                spacing: 8,
+                children: [
+                  AppButton(
+                    label: 'Select All',
+                    onPressed: () => deselected.value = const {},
+                    variant: AppButtonVariant.secondary,
                   ),
-                ),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  spacing: 8,
-                  children: [
-                    AppButton(
-                      label: 'Select All',
-                      onPressed: () {
-                        selectedIndices.value =
-                            Set.from(renamingData.map((d) => d.index));
-                      },
-                      variant: AppButtonVariant.secondary,
+                  AppButton(
+                    label: 'Deselect All',
+                    onPressed: () =>
+                        deselected.value = newNamesByPath.keys.toSet(),
+                    variant: AppButtonVariant.secondary,
+                  ),
+                  Text(
+                      '${selected.length} of ${newNamesByPath.length} selected'),
+                  const Spacer(),
+                  AppButton(
+                    label: 'Cancel',
+                    onPressed: () => Navigator.pop(context),
+                    variant: AppButtonVariant.secondary,
+                  ),
+                  AppTooltip(
+                    message: 'All data is refreshed afterwards.\n'
+                        'Existing files are never replaced.',
+                    child: AppButton(
+                      label: selected.isEmpty
+                          ? 'Select files to rename'
+                          : 'Rename ${selected.length} '
+                              'file${selected.length == 1 ? '' : 's'}',
+                      onPressed: selected.isEmpty || isRenaming.value
+                          ? null
+                          : () {
+                              isRenaming.value = true;
+                              _rename(context, ref, selected);
+                            },
+                      icon: const Icon(Icons.edit),
+                      variant: AppButtonVariant.primary,
                     ),
-                    AppButton(
-                      label: 'Deselect All',
-                      onPressed: () {
-                        selectedIndices.value = {};
-                      },
-                      variant: AppButtonVariant.secondary,
-                    ),
-                    Text(
-                      '${selectedIndices.value.length} of ${renamingData.length} selected',
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                    Spacer(),
-                    AppButton(
-                      label: 'Cancel',
-                      onPressed: () => Navigator.pop(context),
-                      variant: AppButtonVariant.secondary,
-                    ),
-                    AppTooltip(
-                      message:
-                          'Data will be refreshed after renaming files.\nIf a file under new name already exists it will be skipped.',
-                      child: AppButton(
-                        label: selectedIndices.value.isEmpty
-                            ? 'Select files to rename'
-                            : 'Rename ${selectedIndices.value.length} file${selectedIndices.value.length == 1 ? '' : 's'}',
-                        onPressed: selectedIndices.value.isEmpty
-                            ? null
-                            : () async {
-                                if (renamingInProgress.value) return;
-
-                                renamingInProgress.value = true;
-
-                                final List<RenameData> filesToRename = [];
-
-                                for (final data in renamingData) {
-                                  if (selectedIndices.value
-                                      .contains(data.index)) {
-                                    filesToRename.add(data);
-                                  }
-                                }
-
-                                bool filesRenamed = false;
-
-                                for (final file in filesToRename) {
-                                  try {
-                                    if (file.originalFilePath.isNotEmpty) {
-                                      final newFilePath = p.joinAll([
-                                        p.dirname(file.originalFilePath),
-                                        file.fixed
-                                      ]);
-
-                                      if (!File(newFilePath).existsSync()) {
-                                        await File(file.originalFilePath)
-                                            .rename(newFilePath);
-                                        filesRenamed = true;
-                                      }
-                                    }
-                                  } catch (e) {
-                                    debugPrint('Renaming error: $e');
-                                  }
-                                }
-
-                                if (filesRenamed) {
-                                  ref.read(loaderProvider).refreshAppData();
-                                }
-
-                                if (context.mounted) {
-                                  Navigator.pop(context, filesToRename);
-                                }
-                              },
-                        icon: const Icon(Icons.edit),
-                        variant: AppButtonVariant.primary,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
+      ),
     );
   }
 
-  String fixFilename(String filename) {
-    // Only process .ttsmod files
-    if (!filename.endsWith('.ttsmod')) {
-      return filename;
+  Future<void> _rename(BuildContext context, WidgetRef ref,
+      Map<String, String> newNamesByPath) async {
+    final backupsNotifier = ref.read(existingBackupsProvider.notifier);
+    final loader = ref.read(loaderProvider);
+    final navigator = Navigator.of(context);
+    final route = ModalRoute.of(context);
+    void close(String message) {
+      if (!navigator.mounted) return;
+      showSnackBar(navigator.context, message);
+      if (route?.isCurrent ?? false) navigator.pop();
     }
 
-    // Match pattern: anything(something).ttsmod
-    final regExp = RegExp(r'^(.*)\(([^)]+)\)\.ttsmod$');
-    final match = regExp.firstMatch(filename);
-
-    if (match == null) {
-      return filename; // No parentheses found, return as is
+    try {
+      final renamed = await backupsNotifier.renameBackups(newNamesByPath);
+      final notRenamed = newNamesByPath.length - renamed;
+      close([
+        '$renamed backup${renamed == 1 ? '' : 's'} renamed',
+        if (notRenamed > 0) '$notRenamed not renamed, see the log for details',
+      ].join(', '));
+      if (renamed > 0) await loader.refreshAppData();
+    } on ActionInProgressException catch (e) {
+      close('$e');
     }
-
-    final baseName = match.group(1)!.trim();
-    final insideParens = match.group(2)!;
-
-    // Number inside parentheses - add space
-    if (int.tryParse(insideParens) != null) {
-      return '$baseName ($insideParens).ttsmod';
-    }
-
-    return '$baseName.ttsmod';
   }
 }
 
-class RenameData {
-  final int index;
-  final String original;
-  final String fixed;
-  final String originalFilePath;
+class _Explanation extends StatelessWidget {
+  const _Explanation();
 
-  const RenameData({
-    required this.index,
-    required this.original,
-    required this.fixed,
-    required this.originalFilePath,
+  @override
+  Widget build(BuildContext context) {
+    return const Row(
+      spacing: 8,
+      children: [
+        Expanded(
+          child: Text(
+            'TTS Mod Vault 1.0 and 1.1 named backups of mods differently, so '
+            'they are not recognised as backups of their mods. Here you can '
+            'give them their current names.',
+            textAlign: TextAlign.center,
+          ),
+        ),
+        AppTooltip(
+          message: 'Example: "Chess(1234).ttsmod" becomes '
+              '"Chess (1234).ttsmod", and "Chess(file).ttsmod" becomes '
+              '"Chess.ttsmod".\n\n'
+              'Backups of saves and saved objects are not renamed.',
+          child: Icon(Icons.info_outline, size: 30),
+        ),
+      ],
+    );
+  }
+}
+
+class _NothingToRename extends ConsumerWidget {
+  const _NothingToRename();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final hasFolder = ref.watch(directoriesProvider).backupsDir.isNotEmpty;
+    return Center(
+      child: Text(
+        hasFolder
+            ? 'No old backups found'
+            : 'Set your backups folder in Settings first!',
+        style: Theme.of(context).textTheme.bodyLarge,
+      ),
+    );
+  }
+}
+
+class _BackupNames extends ConsumerWidget {
+  final Map<String, String> newNamesByPath;
+  final Set<String> selectedPaths;
+  final void Function(String path, bool isSelected) onChanged;
+
+  const _BackupNames({
+    required this.newNamesByPath,
+    required this.selectedPaths,
+    required this.onChanged,
   });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = ref.watch(appThemeDataProvider);
+    const headerStyle = TextStyle(fontWeight: FontWeight.bold);
+    final entries = newNamesByPath.entries.toList();
+
+    return Column(
+      spacing: 8,
+      children: [
+        const Row(
+          mainAxisAlignment: MainAxisAlignment.spaceAround,
+          children: [
+            Text('Current Name', style: headerStyle),
+            Text('New Name', style: headerStyle),
+          ],
+        ),
+        Expanded(
+          child: ListView.builder(
+            itemCount: entries.length,
+            itemBuilder: (context, index) {
+              final MapEntry(key: path, value: newName) = entries[index];
+              return Container(
+                padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 8),
+                decoration: BoxDecoration(
+                  color: t.surfaceElevated,
+                  border: Border(bottom: BorderSide(color: t.border)),
+                ),
+                child: Row(
+                  spacing: 4,
+                  children: [
+                    Expanded(child: _FileName(p.basename(path), tooltip: path)),
+                    Expanded(child: _FileName(newName, tooltip: newName)),
+                    Checkbox(
+                      value: selectedPaths.contains(path),
+                      checkColor: t.surface,
+                      activeColor: t.accent,
+                      onChanged: (value) => onChanged(path, value ?? false),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _FileName extends StatelessWidget {
+  final String name;
+  final String tooltip;
+
+  const _FileName(this.name, {required this.tooltip});
+
+  @override
+  Widget build(BuildContext context) {
+    return AppTooltip(
+      message: tooltip,
+      child: Text(
+        name,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontWeight: FontWeight.w500),
+      ),
+    );
+  }
 }

@@ -1,3 +1,6 @@
+import 'package:tts_mod_vault/src/state/asset/models/asset_model.dart'
+    show Asset;
+
 enum DeleteAssetsStatusEnum {
   idle,
   scanning,
@@ -12,7 +15,7 @@ class SharedAssetInfo {
   final int sharedWithSaves;
   final int sharedWithSavedObjects;
   final Map<String, List<String>>
-      sharedAssetDetails; // assetUrl -> list of mod names
+      sharedAssetDetails; // assetUrl -> JSON file paths
 
   const SharedAssetInfo({
     this.sharedWithMods = 0,
@@ -25,8 +28,8 @@ class SharedAssetInfo {
 }
 
 class ScanResult {
-  final List<String> filesToDelete;
-  final List<String> sharedFilesToDelete;
+  final List<Asset> filesToDelete;
+  final List<Asset> sharedFilesToDelete;
   final SharedAssetInfo sharedAssetInfo;
 
   const ScanResult({
@@ -38,8 +41,8 @@ class ScanResult {
 
 class DeleteAssetsState {
   final DeleteAssetsStatusEnum status;
-  final List<String> filesToDelete;
-  final List<String> sharedFilesToDelete;
+  final List<Asset> filesToDelete;
+  final List<Asset> sharedFilesToDelete;
   final int totalFiles;
   final int currentFile;
   final String? errorMessage;
@@ -59,8 +62,8 @@ class DeleteAssetsState {
 
   DeleteAssetsState copyWith({
     DeleteAssetsStatusEnum? status,
-    List<String>? filesToDelete,
-    List<String>? sharedFilesToDelete,
+    List<Asset>? filesToDelete,
+    List<Asset>? sharedFilesToDelete,
     int? totalFiles,
     int? currentFile,
     String? errorMessage,

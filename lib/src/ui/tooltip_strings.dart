@@ -16,10 +16,14 @@ abstract class TooltipStrings {
   static const toolbarFilter = 'Filter mods';
   static const toolbarSearch = 'Search mods';
   static const toolbarBulk = 'Bulk actions';
+  static const toolbarRenameOldBackups = 'Rename old backups\n'
+      'Finds backups from version 1.0 and 1.1, whose names are not recognised.';
 
   // Mod list badges — Tier 2
   static const badgeAllAssets = 'All assets present on disk';
   static const badgeBacked = 'All assets present and backed up';
+  static const badgeBackedWithoutAudio =
+      'Backed up without its audio assets, which are excluded.\nInclude them in Settings or in the menu of the item.';
   static const badgeMissing =
       'Some asset files are missing.\nClick Download in the details panel to fetch them.';
   static const badgeUpdate = 'A newer version is available on the Workshop';
@@ -36,7 +40,7 @@ abstract class TooltipStrings {
   static const forceRedownload = 'Force re-download all assets even if '
       'they already exist on disk.';
   static const proxyUrl = 'Route all downloads through a proxy server.\n'
-      'Formats: http://host:port  or  socks5://host:port';
+      'Format: http://host:port  or  http://user:password@host:port';
   static const sharedAsset =
       'This asset is shared with other mods. Deleting it may affect them.';
 }

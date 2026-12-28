@@ -1,7 +1,7 @@
 import 'package:file_picker/file_picker.dart' show FilePicker;
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart'
-    show useMemoized, useState, useTextEditingController;
+    show useState, useTextEditingController;
 import 'package:hooks_riverpod/hooks_riverpod.dart'
     show HookConsumerWidget, WidgetRef;
 import 'package:path/path.dart' as p;
@@ -23,14 +23,15 @@ class DownloadModsDialog extends HookConsumerWidget {
     final progress = downloadState.progress;
     final statusMessage = downloadState.statusMessage;
 
-    // Depend only on progress and not boolean in order to not have download progress bar in selected mod view
-    final isDownloading = useMemoized(() => progress > 0, [progress]);
+    final isDownloading = downloadState.isActive;
     final textController = useTextEditingController();
     final targetDirectory =
         useState(p.normalize(ref.read(directoriesProvider).workshopDir));
     final downloadAssets = useState(true);
 
-    return AppDialog(
+    return PopScope(
+      canPop: !isDownloading,
+      child: AppDialog(
       title: 'Download Workshop Mods',
       width: 700,
       content: Column(
@@ -130,7 +131,7 @@ class DownloadModsDialog extends HookConsumerWidget {
         AppButton(
           label: 'Cancel',
           onPressed: isDownloading
-              ? null
+              ? ref.read(downloadProvider.notifier).cancelAllDownloads
               : () {
                   Navigator.of(context).pop();
                 },
@@ -173,6 +174,7 @@ class DownloadModsDialog extends HookConsumerWidget {
           variant: AppButtonVariant.primary,
         ),
       ],
+    ),
     );
   }
 }

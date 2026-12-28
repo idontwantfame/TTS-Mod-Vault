@@ -7,7 +7,7 @@ import 'package:tts_mod_vault/src/state/backup/backup_status_enum.dart'
 import 'package:tts_mod_vault/src/state/mods/mod_model.dart' show ModTypeEnum;
 import 'package:tts_mod_vault/src/state/provider.dart'
     show
-        actionInProgressProvider,
+        isListLockedProvider,
         appThemeDataProvider,
         selectedModTypeProvider,
         settingsProvider,
@@ -20,7 +20,7 @@ class FilterButton extends HookConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final showBackupState = ref.watch(settingsProvider).showBackupState;
-    final actionInProgress = ref.watch(actionInProgressProvider);
+    final isListLocked = ref.watch(isListLockedProvider);
     final selectedModType = ref.watch(selectedModTypeProvider);
     final sortAndFilterState = ref.watch(sortAndFilterProvider);
     final sortAndFilterNotifier = ref.read(sortAndFilterProvider.notifier);
@@ -82,7 +82,7 @@ class FilterButton extends HookConsumerWidget {
           return ElevatedButton.icon(
             label: Text(filtersText),
             onPressed: () {
-              if (actionInProgress) return;
+              if (isListLocked) return;
 
               if (controller.isOpen) {
                 controller.close();

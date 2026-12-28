@@ -7,7 +7,10 @@ import 'package:hooks_riverpod/hooks_riverpod.dart'
 import 'package:tts_mod_vault/src/mods/components/replace_url_dialog.dart'
     show showReplaceUrlDialog;
 import 'package:tts_mod_vault/src/mods/components/shared_asset_helpers.dart'
-    show buildSharedAssetSummary, showSharedAssetDialog;
+    show
+        buildSharedAssetSummary,
+        findModsSharingAsset,
+        showSharedAssetDialog;
 import 'package:tts_mod_vault/src/mods/enums/context_menu_action_enum.dart'
     show ContextMenuActionEnum;
 import 'package:tts_mod_vault/src/state/asset/models/asset_model.dart'
@@ -16,7 +19,7 @@ import 'package:tts_mod_vault/src/state/enums/asset_type_enum.dart'
     show AssetTypeEnum;
 import 'package:tts_mod_vault/src/state/provider.dart'
     show
-        actionInProgressProvider,
+        isListLockedProvider,
         appThemeDataProvider,
         deleteAssetsProvider,
         downloadProvider,
@@ -29,6 +32,7 @@ import 'package:tts_mod_vault/src/utils.dart'
         copyToClipboard,
         getFileNameFromPath,
         getFileNameFromURL,
+        isMenuActionBlocked,
         openFile,
         openInFileExplorer,
         openUrl,
@@ -178,11 +182,15 @@ class AssetsUrl extends HookConsumerWidget {
           ),
         ],
       ).then((value) async {
-        if (value != null) {
+        if (value != null &&
+            context.mounted &&
+            !isMenuActionBlocked(context, ref, value)) {
           switch (value) {
             case ContextMenuActionEnum.openFile:
-              if (asset.filePath != null && asset.filePath!.isNotEmpty) {
-                openFile(asset.filePath!);
+              if (context.mounted &&
+                  asset.filePath != null &&
+                  asset.filePath!.isNotEmpty) {
+                openFile(context, asset.filePath!);
               }
               break;
 
@@ -227,20 +235,18 @@ class AssetsUrl extends HookConsumerWidget {
               final selectedMod = ref.read(selectedModProvider);
               if (selectedMod == null) break;
 
+              // [ref] can't be used when another tab was opened meanwhile
+              final modsNotifier = ref.read(modsProvider.notifier);
               final downloaded =
                   await ref.read(downloadProvider.notifier).downloadFiles(
                 modAssetListUrls: [asset.url],
                 type: type,
-                downloadingAllFiles: false,
               );
-              await ref
-                  .read(modsProvider.notifier)
-                  .updateSelectedMod(selectedMod);
+              await modsNotifier.updateSelectedMod(selectedMod);
               if (downloaded.isNotEmpty) {
-                await ref
-                    .read(modsProvider.notifier)
-                    .refreshModsWithSharedAssets(downloaded.toSet(),
-                        excludeJsonFileName: selectedMod.jsonFileName);
+                await modsNotifier.refreshModsWithSharedAssets(
+                    downloaded.toSet(),
+                    excludeJsonFilePath: selectedMod.jsonFilePath);
               }
               break;
 
@@ -260,9 +266,9 @@ class AssetsUrl extends HookConsumerWidget {
               final selectedMod = ref.read(selectedModProvider);
               if (selectedMod == null || !context.mounted) break;
 
-              final sharingMods = await ref
-                  .read(deleteAssetsProvider.notifier)
-                  .getModsSharingAsset(asset.url, selectedMod.jsonFileName);
+              final sharingMods = await findModsSharingAsset(
+                  context, ref, asset.url, selectedMod);
+              if (sharingMods == null) break;
 
               if (!context.mounted) break;
               if (sharingMods.isEmpty) {
@@ -276,9 +282,9 @@ class AssetsUrl extends HookConsumerWidget {
               final selectedMod = ref.read(selectedModProvider);
               if (selectedMod == null || !context.mounted) break;
 
-              final sharingMods = await ref
-                  .read(deleteAssetsProvider.notifier)
-                  .getModsSharingAsset(asset.url, selectedMod.jsonFileName);
+              final sharingMods = await findModsSharingAsset(
+                  context, ref, asset.url, selectedMod);
+              if (sharingMods == null) break;
 
               final isShared = sharingMods.isNotEmpty;
               if (!context.mounted) break;
@@ -315,24 +321,20 @@ class AssetsUrl extends HookConsumerWidget {
               );
               if (confirmed != true || !context.mounted) break;
 
+              final modsNotifier = ref.read(modsProvider.notifier);
               final deleted = await ref
                   .read(deleteAssetsProvider.notifier)
                   .deleteSingleAsset(asset.filePath, type);
 
-              if (!context.mounted) break;
               if (deleted) {
-                await ref
-                    .read(modsProvider.notifier)
-                    .updateSelectedMod(selectedMod);
+                await modsNotifier.updateSelectedMod(selectedMod);
                 final filename = getFileNameFromURL(asset.url);
-                await ref
-                    .read(modsProvider.notifier)
-                    .refreshModsWithSharedAssets({filename},
-                        excludeJsonFileName: selectedMod.jsonFileName);
-                if (context.mounted) showSnackBar(context, 'File deleted');
-              } else {
-                showSnackBar(context, 'Failed to delete file');
+                await modsNotifier.refreshModsWithSharedAssets({filename},
+                    excludeJsonFilePath: selectedMod.jsonFilePath);
               }
+              if (!context.mounted) break;
+              showSnackBar(
+                  context, deleted ? 'File deleted' : 'Failed to delete file');
               break;
 
             default:
@@ -343,7 +345,7 @@ class AssetsUrl extends HookConsumerWidget {
     }
 
     void onTapDown(TapDownDetails details) {
-      if (ref.read(actionInProgressProvider)) return;
+      if (ref.read(isListLockedProvider)) return;
 
       if (!isSelected) {
         showURLContextMenu(context, details.globalPosition);
@@ -354,7 +356,7 @@ class AssetsUrl extends HookConsumerWidget {
     }
 
     void onSecondaryTapDown(TapDownDetails details) {
-      if (ref.read(actionInProgressProvider)) return;
+      if (ref.read(isListLockedProvider)) return;
 
       showURLContextMenu(context, details.globalPosition);
 

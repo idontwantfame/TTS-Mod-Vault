@@ -3,11 +3,10 @@ import 'package:package_info_plus/package_info_plus.dart' show PackageInfo;
 import 'package:tts_mod_vault/src/changelog.dart' show showChangelogDialog;
 import 'package:tts_mod_vault/src/utils.dart'
     show
-        checkForUpdatesOnGitHub,
+        checkForUpdatesAndTell,
         kofiUrl,
         nexusModsDownloadPageUrl,
         openUrl,
-        showDownloadLatestVersionDialog,
         showSnackBar,
         steamDiscussionUrl;
 import 'package:tts_mod_vault/src/ui/ui.dart'
@@ -44,22 +43,8 @@ Future<void> showHelpDialog(BuildContext context) async {
               icon: Icons.update,
               title: 'Check for updates',
               onTap: () async {
-                final newTagVersion = await checkForUpdatesOnGitHub();
-
-                if (newTagVersion.isNotEmpty) {
-                  if (!context.mounted) return;
-
-                  await showDownloadLatestVersionDialog(
-                    context,
-                    packageInfo.version,
-                    newTagVersion,
-                  );
-                } else {
-                  if (context.mounted) {
-                    showSnackBar(context, 'No new updates found');
-                    Navigator.of(context).pop();
-                  }
-                }
+                final hasUpdate = await checkForUpdatesAndTell(context);
+                if (!hasUpdate && context.mounted) Navigator.of(context).pop();
               },
             ),
             _HelpListTile(
