@@ -9,13 +9,12 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:tts_mod_vault/src/splash/splash_page.dart';
 import 'package:tts_mod_vault/src/state/provider.dart';
-import 'package:tts_mod_vault/src/state/storage/storage.dart';
 
 import 'helpers/fake_network.dart';
 import 'helpers/test_env.dart';
 import 'helpers/widget_helpers.dart';
 
-class _LockedStorage extends Storage {
+class _LockedStorage extends TestStorage {
   bool isLocked = true;
   bool isLoadingBroken = false;
 

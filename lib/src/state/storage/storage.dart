@@ -1,7 +1,7 @@
 import 'dart:convert' show json, jsonDecode;
 
 import 'package:flutter/material.dart' show debugPrint;
-import 'package:hive_ce_flutter/hive_flutter.dart' show Box, Hive;
+import 'package:hive_ce_flutter/hive_flutter.dart' show Box, Hive, HiveX;
 import 'package:path/path.dart' as p;
 import 'package:tts_mod_vault/src/state/mods/cached_urls.dart' show CachedUrls;
 import 'package:tts_mod_vault/src/state/mods/mod_model.dart'
@@ -15,6 +15,8 @@ class Storage {
   late Box<dynamic> _urlsBox;
   late Box<String> _metadataBox;
   late Box<String> _appDataBox;
+
+  static const String _folderName = 'TTS Mod Vault';
 
   // Boxes
   static const String urlsBox = 'ModUrls';
@@ -36,6 +38,9 @@ class Storage {
   static const String detailPanelExpandedKey = 'DetailPanelExpanded';
   static const String modListStyleKey = 'ModListStyle';
   static const String modListDensityKey = 'ModListDensity';
+
+  /// Stores the data in the documents folder of the user.
+  Future<void> initializeFolder() => Hive.initFlutter(_folderName);
 
   Future<void> initializeStorage() async {
     debugPrint("initializeStorage");

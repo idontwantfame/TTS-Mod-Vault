@@ -5,7 +5,6 @@ import 'package:dio/dio.dart' show Dio;
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart'
     show useEffect, useMemoized, useRef, useState;
-import 'package:hive_ce_flutter/hive_flutter.dart' show Hive, HiveX;
 import 'package:hooks_riverpod/hooks_riverpod.dart'
     show HookConsumerWidget, WidgetRef;
 import 'package:package_info_plus/package_info_plus.dart' show PackageInfo;
@@ -67,8 +66,8 @@ class SplashPage extends HookConsumerWidget {
         await _maximizeWindow(log);
 
         // Initialize storage, TTS Data Directory and Settings
-        await Hive.initFlutter('TTS Mod Vault');
         final storage = ref.read(storageProvider);
+        await storage.initializeFolder();
         await storage.initializeStorage();
         if (storage.folder case final folder?) log.startFile(folder);
         await ref.read(backupCacheProvider).initialize();

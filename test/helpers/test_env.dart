@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
+import 'package:flutter/foundation.dart' show BindingBase;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce_flutter/hive_flutter.dart' show Hive;
 import 'package:hooks_riverpod/hooks_riverpod.dart' show ProviderContainer;
@@ -10,6 +11,7 @@ import 'package:tts_mod_vault/src/state/mods/mod_model.dart' show Mod;
 import 'package:tts_mod_vault/src/state/provider.dart';
 import 'package:tts_mod_vault/src/state/settings/settings_state.dart'
     show SettingsState;
+import 'package:tts_mod_vault/src/state/storage/storage.dart' show Storage;
 
 const oldHost = 'http://cloud-3.steamusercontent.com/';
 const newHost = 'https://steamusercontent-a.akamaihd.net/';
@@ -27,6 +29,28 @@ Map<String, dynamic> withImages(List<String> urls) => {
           },
       ],
     };
+
+/// Stores the data in the folder of the current [TestEnv], never in the real
+/// documents folder of the user.
+class TestStorage extends Storage {
+  @override
+  Future<void> initializeFolder() async {}
+}
+
+/// Waits for [future] while a test ends. What the interface of a widget test
+/// started, such as writing to the storage, only goes on when the binding is
+/// told to.
+Future<void> _finish(Future<void> future) async {
+  var isDone = false;
+  final result = future.whenComplete(() => isDone = true)..ignore();
+  while (!isDone) {
+    await Future<void>.delayed(const Duration(milliseconds: 1));
+    if (BindingBase.debugBindingType() == null) continue;
+    final binding = TestWidgetsFlutterBinding.instance;
+    if (binding.inTest) await binding.idle();
+  }
+  await result;
+}
 
 /// A temporary Tabletop Simulator folder and the app state that reads it.
 /// Both are removed when the test ends.
@@ -55,11 +79,12 @@ class TestEnv {
     }
     Hive.init(p.join(root.path, 'hive'));
 
-    final container = ProviderContainer();
+    final container = ProviderContainer(
+        overrides: [storageProvider.overrideWithValue(TestStorage())]);
     final env = TestEnv._(root, container);
     addTearDown(() async {
       container.dispose();
-      await Hive.close();
+      await _finish(Hive.close());
       if (root.existsSync()) root.deleteSync(recursive: true);
     });
 
